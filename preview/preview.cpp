@@ -55,6 +55,10 @@ void act::openRecFolder() {}
 void act::openRecording(const std::string&) {}
 void act::refreshRecordings() {}
 void act::installTools() {}
+void act::checkUpdate(bool) { g.upd.state = App::UpdateUI::UpToDate; g.upd.msg = "최신 버전이에요"; }
+void act::installUpdate() {}
+void act::skipUpdate() {}
+void act::openReleasePage() {}
 void act::resetHowl() {}
 void act::openCacheFolder() {}
 void act::lyricsSearch(const std::string&) {}
@@ -163,7 +167,7 @@ int main(int argc, char** argv) {
         return L;
     };
     const char* names[] = {"karaoke", "vocal", "space", "pitch", "record", "presets", "settings", "karaoke_video", "karaoke_empty", "lyrics_overlay", "lyrics_search", "lyrics_countdown",
-                           "jp_tj", "jp_ky", "jp_modern", "jp_tj_overlay", "jp_intro", "jp_video_bg", "settings_lyrics", "tj_card", "tj_play", "tj_play_jp", "tj_novideo_gap", "tj_idle", "tj_final", "lyrics_editor", "lyrics_editor_tj", "jp_nograph", "tj_play_jp_big", "yt_search", "yt_search_busy", "light_karaoke", "light_editor", "light_settings", "light_vocal", "k_sync", "merge_en", "export", "jp_english", "tj_noscore", "big_jp_100", "big_jp_120", "big_jp_135", "big_jp_150", "big_kr_120", "big_kr_135", "big_kr_150", "big_kr_100", "tj_seek_hover", "lift_kr_0", "lift_kr_4", "lift_kr_7", "lift_kr_10", "lift_jp_0", "lift_jp_4", "lift_jp_7", "lift_jp_10", "tj_size_pill", "tj_size_100", "settings_scrolled", "drop_audio", "drop_lyrics", "tj_small_notice", "meta_queue", "meta_popup", "meta_thumbsearch", "settings_video", "tj_videoonly", "ui_125", "settings_screen", "tj_bg1", "tj_bg2", "tj_bg3", "tj_bg_photo", "furi_pick", "tj_bg4", "tj_bg5", "tj_bg6", "tj_bg7", "tj_bar_hidden", "settings_bg_wide", "settings_bg_narrow", "settings_bg_ffneed", "settings_bg_ffok", "tj_bg_vidwait", "jp_en_overlap", "tj_en_overlap", "karaoke_video_on", "karaoke_video_ff", "karaoke_nolyrics", "tj_nolyrics", "jp_en_overlap_modern", "karaoke_mode_off", "karaoke_mode_on", "help", "help_jump", "help_search", "help_125", "guide_before", "guide_after", "guide_midsong", "tj_guide_before", "guide_done", "tj_gap_big", "tj_gap_100", "tj_gap_score", "tj_gap_jp", "tj_fade_a", "tj_fade_b", "tj_fade_c", "intro_fade_a", "intro_fade_b", "pitch_overflow", "tj_quick", "normal_quick", "pron_enter", "queue_mv", "tj_mv"};
+                           "jp_tj", "jp_ky", "jp_modern", "jp_tj_overlay", "jp_intro", "jp_video_bg", "settings_lyrics", "tj_card", "tj_play", "tj_play_jp", "tj_novideo_gap", "tj_idle", "tj_final", "lyrics_editor", "lyrics_editor_tj", "jp_nograph", "tj_play_jp_big", "yt_search", "yt_search_busy", "light_karaoke", "light_editor", "light_settings", "light_vocal", "k_sync", "merge_en", "export", "jp_english", "tj_noscore", "big_jp_100", "big_jp_120", "big_jp_135", "big_jp_150", "big_kr_120", "big_kr_135", "big_kr_150", "big_kr_100", "tj_seek_hover", "lift_kr_0", "lift_kr_4", "lift_kr_7", "lift_kr_10", "lift_jp_0", "lift_jp_4", "lift_jp_7", "lift_jp_10", "tj_size_pill", "tj_size_100", "settings_scrolled", "drop_audio", "drop_lyrics", "tj_small_notice", "meta_queue", "meta_popup", "meta_thumbsearch", "settings_video", "tj_videoonly", "ui_125", "settings_screen", "tj_bg1", "tj_bg2", "tj_bg3", "tj_bg_photo", "furi_pick", "tj_bg4", "tj_bg5", "tj_bg6", "tj_bg7", "tj_bar_hidden", "settings_bg_wide", "settings_bg_narrow", "settings_bg_ffneed", "settings_bg_ffok", "tj_bg_vidwait", "jp_en_overlap", "tj_en_overlap", "karaoke_video_on", "karaoke_video_ff", "karaoke_nolyrics", "tj_nolyrics", "jp_en_overlap_modern", "karaoke_mode_off", "karaoke_mode_on", "help", "help_jump", "help_search", "help_125", "guide_before", "guide_after", "guide_midsong", "tj_guide_before", "guide_done", "tj_gap_big", "tj_gap_100", "tj_gap_score", "tj_gap_jp", "tj_fade_a", "tj_fade_b", "tj_fade_c", "intro_fade_a", "intro_fade_b", "pitch_overflow", "tj_quick", "normal_quick", "pron_enter", "queue_mv", "tj_mv", "update_settings", "update_popup", "update_downloading"};
     GLuint thumb; glGenTextures(1, &thumb); glBindTexture(GL_TEXTURE_2D, thumb);
     { const int TW = 256; std::vector<unsigned char> img(TW * TW * 4);
       for (int y = 0; y < TW; ++y) for (int x = 0; x < TW; ++x) { unsigned char* p = &img[(y * TW + x) * 4];
@@ -177,7 +181,7 @@ int main(int argc, char** argv) {
         L->trackName = "밤의 정류장"; L->artistName = "샘플 가수";
         return L;
     };
-    for (int page = argc > 3 ? atoi(argv[3]) : 0; page < 118; ++page) {
+    for (int page = argc > 3 ? atoi(argv[3]) : 0; page < 121; ++page) {
         if (page >= 12) {
             g.lyrics.showSearch = false; g.lyrics.data = jpLyrics(); g.lyrics.offset = 0; g.lyrics.approx = false;
             g.lyrics.status = "LRCLIB 단어 싱크 · 한글 독음";
@@ -335,6 +339,14 @@ int main(int argc, char** argv) {
             g.songMV = true; g.bgVid = App::BgTex(); g.bgVid.tex = (uint64_t)tex; g.bgVid.w = 1280; g.bgVid.h = 720; g.tj.bg = 0; g.tj.liveScore = false;
         }
         if (page == 59) { g.tj.on = false; g.theme = 0; }
+        if (page >= 118) {
+            guiCloseLyricsEditor(); g.tj.on = false; g.theme = 0; g.songMV = false; g.bgVid = App::BgTex(); g.toast.clear();
+            g.upd.state = page == 120 ? App::UpdateUI::Downloading : App::UpdateUI::Available; g.upd.latest = "2.40.0"; g.upd.sizeMB = 31.4;
+            g.upd.msg = page == 120 ? "KaraEnv 2.40.0 받는 중… 42% (13 / 31 MB)" : "새 버전 2.40.0이 나왔어요";
+            g.upd.notes = "## 바뀐 점\n- 노래방 모드 배경 영상이 더 부드럽게 재생돼요\n- 가사 편집기에서 **단어 나누기**가 빨라졌어요\n- 일본어 독음 몇 가지를 고쳤어요\n\n## 고친 버그\n- 예약 목록 순서가 가끔 바뀌던 문제";
+            g.upd.popup = page >= 119;
+            guiSetPage(page == 118 ? 6 : 0);
+        }
         if (page >= 85 && page < 116) {
             guiSetup(reg, bold, jp, 1.0f); guiSetPage(0); g.theme = 0; g.toast.clear(); g.tj.bg = 0; g.bgVid = App::BgTex();
             g.tj.on = page == 86 || page == 90; g.tj.liveScore = false; g.tj.bigLyrics = 1.5f; g.pitchGraphOn = page != 87;
@@ -392,6 +404,8 @@ int main(int argc, char** argv) {
             else if (page == 84) io.AddMousePosEvent(700.0f, 300.0f);
             else if (page == 116) io.AddMousePosEvent(1250.0f, 375.0f);
             else if (page == 117) io.AddMousePosEvent(700.0f, 300.0f);
+            else if (page == 118) { io.AddMousePosEvent(900.0f, 500.0f); if (f == 2) io.AddMouseWheelEvent(0, -40.0f); }
+            else if (page >= 119) io.AddMousePosEvent(1300.0f, 120.0f);
             else if (page == 115) {
                 io.AddMousePosEvent(700.0f, 300.0f);
                 if (f == 1) { guiEditorTestAllUnits(); guiEditorTestPron(0); }

@@ -7,11 +7,13 @@
 #include <complex>
 #include <cstdarg>
 #include <cstdio>
+#include <sstream>
 #include <string>
 
 #include "app.h"
 #include "japanese.h"
 #include "furi_suggest.h"
+#include "version.h"
 #include "jp_mecab.h"
 #include "lyrics_export.h"
 #include "imgui.h"
@@ -1006,6 +1008,73 @@ static void LyricsSearchPopup() {
     ImGui::PopStyleVar(2);
 }
 
+// ====================================================================== 프로그램 업데이트 창
+static std::string plainNotes(const std::string& md) {   // 릴리스 노트(마크다운)를 읽기 쉬운 글로
+    std::string out, line; std::istringstream is(md);
+    while (std::getline(is, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t i = 0; while (i < line.size() && line[i] == '#') ++i;
+        if (i) { line = line.substr(i); while (!line.empty() && line[0] == ' ') line.erase(0, 1); }
+        std::string t; for (size_t k = 0; k < line.size(); ++k) { if (line.compare(k, 2, "**") == 0) { ++k; continue; } if (line[k] == '`') continue; t += line[k]; }
+        if (t.rfind("- ", 0) == 0 || t.rfind("* ", 0) == 0) t = "· " + t.substr(2);
+        out += t; out += '\n';
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+    return out.size() > 4000 ? out.substr(0, 4000) + "\n…" : out;
+}
+static void UpdatePopup() {
+    auto& U = g.upd;
+    using US = App::UpdateUI;
+    if (U.popup && !ImGui::IsPopupOpen("업데이트")) ImGui::OpenPopup("업데이트");
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(px(560), ds.x * 0.8f), std::min(px(440), ds.y * 0.8f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(18)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(C_POPUP));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, gLightNow ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f));
+    if (ImGui::BeginPopupModal("업데이트", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar)) {
+        const bool busy = U.state == US::Downloading || U.state == US::Ready;
+        if (!U.popup) ImGui::CloseCurrentPopup();
+        { FontScope f(FB, 18.0f); TextCol(C_WHITE, "새 버전 %s", U.latest.c_str()); }
+        if (!busy) {
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - px(30));
+            if (IconButton("close", IC_CLOSE, 30)) { U.popup = false; ImGui::CloseCurrentPopup(); }
+        }
+        {
+            FontScope f(F, 12.5f);
+            if (U.sizeMB > 0) TextCol(C_DIM, "지금 쓰는 버전 %s  →  %s  ·  %.0f MB", KARAENV_VERSION, U.latest.c_str(), U.sizeMB);
+            else TextCol(C_DIM, "지금 쓰는 버전 %s  →  %s", KARAENV_VERSION, U.latest.c_str());
+        }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        static std::string notesFor, notes;
+        if (notesFor != U.notes) { notesFor = U.notes; notes = plainNotes(U.notes); }
+        const float btnH = px(36) + px(86);
+        ImGui::BeginChild("notes", ImVec2(0, std::max(px(80), ImGui::GetContentRegionAvail().y - btnH)), ImGuiChildFlags_Borders);
+        { FontScope f(F, 13.0f); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(C_TEXT)); ImGui::TextWrapped("%s", notes.empty() ? "바뀐 점 설명이 없어요." : notes.c_str()); ImGui::PopStyleColor(); }
+        ImGui::EndChild();
+        {
+            FontScope f(F, 12.0f);
+            if (busy || (!U.msg.empty() && U.state == US::Available && U.msg.find("새 버전") == std::string::npos)) TextCol(busy ? C_TEXT : C_DIM, "%s", U.msg.c_str());
+            else TextCol(C_FAINT, "GitHub 릴리스에서 받아 해시(SHA-256)를 확인한 뒤 바꿔 넣고 다시 시작해요. 설정·프리셋·녹음·받은 곡은 그대로예요.");
+            if (!busy && (g.recording || g.song.playing)) TextCol(C_DIM, "업데이트하면 재생 중인 곡이 멈춰요%s.", g.recording ? " (녹음은 먼저 저장해요)" : "");
+        }
+        ImGui::Dummy(ImVec2(0, px(2)));
+        ImGui::BeginDisabled(busy);
+        if (Button(busy ? "받는 중…" : "지금 업데이트", true, 0, 36)) act::installUpdate();
+        ImGui::SameLine(0, px(8));
+        if (Button("릴리스 페이지", false, 0, 36)) act::openReleasePage();
+        ImGui::SameLine(0, px(8));
+        if (Button("이 버전 건너뛰기", false, 0, 36)) { act::skipUpdate(); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(0, px(8));
+        if (Button("나중에", false, 0, 36)) { U.popup = false; ImGui::CloseCurrentPopup(); }
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
 // ====================================================================== 상단 바
 static void TopBar(float w, float h) {
     float logoEnd = 0, rightStart = 0;
@@ -1019,8 +1088,8 @@ static void TopBar(float w, float h) {
         dl->AddText(ImVec2(p.x + px(24), p.y + (h - ImGui::GetFontSize()) / 2), C_WHITE, "KaraEnv");
         const float lw = ImGui::CalcTextSize("KaraEnv").x;
         FontScope f2(F, 11.5f);
-        dl->AddText(ImVec2(p.x + px(28) + lw, p.y + (h - ImGui::GetFontSize()) / 2 + px(2)), C_FAINT, "2.38");
-        logoEnd = px(28) + lw + ImGui::CalcTextSize("2.38").x;
+        dl->AddText(ImVec2(p.x + px(28) + lw, p.y + (h - ImGui::GetFontSize()) / 2 + px(2)), C_FAINT, KARAENV_VERSION_SHORT);
+        logoEnd = px(28) + lw + ImGui::CalcTextSize(KARAENV_VERSION_SHORT).x;
     }
     // 오른쪽: 상태 칩
     {
@@ -1141,6 +1210,19 @@ static void Sidebar(float w, float h) {
     }
     // 하단: VOICE EFFECT APPLY (구분선 위) · 빠른 토글
     float by = p.y + h - px(118);
+    if (g.upd.state >= App::UpdateUI::Available && g.upd.state <= App::UpdateUI::Ready && g.upd.skipped != g.upd.latest) {   // 새 버전 배지
+        const float uy = by - px(46) - px(44);
+        const ImVec2 ua(p.x + px(12), uy), ub(p.x + w - px(12), uy + px(36));
+        ImGui::SetCursorScreenPos(ua);
+        if (ImGui::InvisibleButton("##upd_badge", ImVec2(ub.x - ua.x, ub.y - ua.y))) g.upd.popup = true;
+        const bool hv = ImGui::IsItemHovered();
+        dl->AddRectFilled(ua, ub, hv ? C_HOVSTRONG : C_WHITE, px(10));
+        DrawIcon(dl, IC_DOWN, ImVec2(ua.x + px(18), ua.y + px(18)), px(6), C_BLACK, 1.8f);
+        FontScope fu(FB, 12.5f);
+        const std::string t = g.upd.state == App::UpdateUI::Downloading ? std::string("업데이트 받는 중…") : "새 버전 " + g.upd.latest + " · 업데이트";
+        dl->AddText(ImVec2(ua.x + px(32), ua.y + (px(36) - ImGui::GetFontSize()) / 2), C_BLACK, t.c_str());
+        if (hv) ImGui::SetTooltip("눌러서 바뀐 점을 보고 업데이트할 수 있어요");
+    }
     {
         const float ky = by - px(46);
         const ImVec2 ka(p.x + px(12), ky), kb(p.x + w - px(12), ky + px(38));
@@ -2499,6 +2581,32 @@ static void PageSettings(float w, float h) {
         ImGui::Dummy(ImVec2(pw, ph));
         ImGui::EndGroup();
     }
+    EndCard(); c.next(2);
+    // 프로그램 업데이트
+    BeginCard("프로그램 업데이트", c.width(2), px(196), nullptr, "GitHub 최신 릴리스");
+    {
+        auto& U = g.upd;
+        using US = App::UpdateUI;
+        FontScope f(F, 13.0f);
+        TextCol(C_TEXT, "지금 쓰는 버전  %s", KARAENV_VERSION);
+        if (U.state == US::Available || U.state == US::Downloading || U.state == US::Ready) { ImGui::SameLine(0, px(16)); TextCol(C_WHITE, "→  새 버전 %s", U.latest.c_str()); }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        const bool busy = U.state == US::Checking || U.state == US::Downloading || U.state == US::Ready;
+        ImGui::BeginDisabled(busy);
+        if (U.state == US::Available) { if (Button("지금 업데이트", true, 0, 34)) U.popup = true; ImGui::SameLine(0, px(8)); }
+        if (Button(U.state == US::Checking ? "확인 중…" : "업데이트 확인", U.state != US::Available, 0, 34)) act::checkUpdate(true);
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, px(8));
+        if (Button("릴리스 페이지", false, 0, 34)) act::openReleasePage();
+        ImGui::SameLine(0, px(24));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(6));
+        bool ac = U.autoCheck; if (Toggle("updcheck", &ac)) U.autoCheck = ac;
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "프로그램을 켤 때 새 버전 확인");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("api.github.com 에서 최신 릴리스 정보만 읽어 옵니다 (개인 정보는 보내지 않아요)");
+        FontScope f2(F, 12.0f);
+        if (!U.msg.empty()) TextCol(C_DIM, "%s", U.msg.c_str());
+        TextCol(C_FAINT, "github.com/%s 의 최신 릴리스에서 받아 SHA-256 해시를 확인한 뒤 바꿔 넣고 다시 시작합니다.", KARAENV_GITHUB_REPO);
+    }
     EndCard();
 }
 
@@ -2999,6 +3107,7 @@ void guiDraw() {
     if (lyexp::open && !lyexp::fromEditor) LyricsExportPopup();
     YtSearchPopup();
     MetaEditPopup();
+    UpdatePopup();
     DrawDropOverlay();
     ImGui::PopFont();
     ImGui::End();

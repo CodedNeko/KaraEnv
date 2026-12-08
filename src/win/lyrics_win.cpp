@@ -5,6 +5,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "../version.h"
 #include <windows.h>
 #include <commdlg.h>
 #include <winhttp.h>
@@ -30,8 +31,8 @@ using namespace kara;
 // ---------------------------------------------------------------- HTTP (WinHTTP, HTTPS)
 bool httpGet(const std::wstring& host, const std::wstring& path, std::string& body, int& status) {
     body.clear(); status = 0;
-    HINTERNET s = WinHttpOpen(L"KaraEnv/2.1 (Windows karaoke app)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!s) s = WinHttpOpen(L"KaraEnv/2.1 (Windows karaoke app)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET s = WinHttpOpen(L"KaraEnv/" KARAENV_VERSION L" (Windows karaoke app)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) s = WinHttpOpen(L"KaraEnv/" KARAENV_VERSION L" (Windows karaoke app)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return false;
     WinHttpSetTimeouts(s, 6000, 6000, 10000, 15000);
     bool ok = false;

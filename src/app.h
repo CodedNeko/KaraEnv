@@ -174,6 +174,16 @@ struct App {
     bool ffmpegFound = false, ffBusy = false;   // FFmpeg: TJ 동영상 배경용 영상 코덱
     std::string ffMsg;
 
+    // 프로그램 업데이트 (GitHub 최신 릴리스)
+    struct UpdateUI {
+        enum State { Idle, Checking, UpToDate, Available, Downloading, Ready, Failed } state = Idle;
+        bool autoCheck = true;          // 시작할 때 새 버전 확인
+        bool popup = false;             // '새 버전' 창 열기 요청
+        std::string latest, notes, page, msg, skipped;   // skipped: '이 버전 건너뛰기'
+        double sizeMB = 0;
+        bool justUpdated = false;       // 업데이트 뒤 처음 실행
+    } upd;
+
     // 알림
     std::string toast; double toastUntil = 0;
     void notify(const std::string& m, double sec = 3.5);
@@ -245,6 +255,11 @@ bool saveTextFile(const std::string& suggestedName, const std::string& ext, cons
                   std::string& savedPath);
 void lyricsRetry();
 void lyricsApplyEdit(const std::string& lrc);   // 가사 편집 저장 (LRC, 시간은 곡 시간 그대로 · 싱크 0)
+// 프로그램 업데이트
+void checkUpdate(bool manual);   // 최신 릴리스 확인 (manual: 결과를 알림으로)
+void installUpdate();            // 받아서 확인 → 바꾸고 다시 실행
+void skipUpdate();               // 이 버전은 알리지 않기
+void openReleasePage();
 // 기타
 void installTools();
 void resetHowl();

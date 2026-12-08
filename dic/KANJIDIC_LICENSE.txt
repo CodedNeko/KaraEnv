@@ -1,10 +1,15 @@
-kanji_readings.tsv — 한자 음독·훈독 표
+kanji_readings.tsv — 한자 음독·훈독 표 / Kanji on'yomi & kun'yomi table
 
-이 파일의 한자 읽기는 KANJIDIC2 에서 가져왔습니다.
-KANJIDIC2 는 Electronic Dictionary Research and Development Group (EDRDG) 의 자료이며
-Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0) 라이선스로 쓸 수 있습니다.
-  https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
-  https://www.edrdg.org/edrdg/licence.html
+This publication has included material from the KANJIDIC2 dictionary file.
+This file is the property of the Electronic Dictionary Research and
+Development Group (EDRDG), and is used in conformance with the Group's licence.
+  KANJIDIC project: https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
+  EDRDG licence:    https://www.edrdg.org/edrdg/licence.html
+  Licence:          Creative Commons Attribution-ShareAlike 4.0 International
+                    https://creativecommons.org/licenses/by-sa/4.0/
 
-변환: 음독은 히라가나로 바꾸고, 훈독의 점(.) 뒤는 오쿠리가나, 앞뒤 '-' 표시는 뺐습니다.
-변환한 이 표도 같은 CC BY-SA 4.0 라이선스를 따릅니다.
+이 파일의 한자 읽기는 EDRDG의 KANJIDIC2에서 가져왔으며, CC BY-SA 4.0 조건으로 씁니다.
+바꾼 점: 음독은 히라가나로 바꾸고, 훈독의 점(.) 뒤는 오쿠리가나로 두고, 앞뒤 '-' 표시는 뺐습니다.
+음독·훈독 외의 항목(SKIP 코드, 사각호마 등)은 쓰지 않았습니다.
+바꾼 이 표(kanji_readings.tsv)도 같은 CC BY-SA 4.0 조건을 따릅니다.
+이 조건은 이 데이터 파일에만 적용되며, KaraEnv 프로그램 코드는 MIT 라이선스입니다.

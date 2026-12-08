@@ -5,6 +5,7 @@
 
 #include <windows.h>
 #include <urlmon.h>
+#include <wininet.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -183,7 +184,7 @@ bool ytInstallTools(const std::wstring& toolsDir, std::function<void(const std::
 // 받는 동안 진행률 (URLDownloadToFile 콜백)
 namespace {
 struct DlProgress : public IBindStatusCallback {
-    std::function<void(const std::string&)> status; ULONG last = 0; LONG ref = 1;
+    std::function<void(const std::string&)> status; std::string label = "FFmpeg"; ULONG last = 0; LONG ref = 1;
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (riid == IID_IUnknown || riid == IID_IBindStatusCallback) { *ppv = this; AddRef(); return S_OK; }
         *ppv = nullptr; return E_NOINTERFACE;
@@ -196,7 +197,7 @@ struct DlProgress : public IBindStatusCallback {
     STDMETHODIMP OnProgress(ULONG done, ULONG total, ULONG, LPCWSTR) override {
         if (total > 0 && status) {
             const ULONG pct = (ULONG)((unsigned long long)done * 100 / total);
-            if (pct != last) { last = pct; char b[96]; snprintf(b, sizeof b, "FFmpeg 받는 중… %lu%% (%.0f / %.0f MB)", pct, done / 1048576.0, total / 1048576.0); status(b); }
+            if (pct != last) { last = pct; char b[160]; snprintf(b, sizeof b, "%s 받는 중… %lu%% (%.1f / %.1f MB)", label.c_str(), pct, done / 1048576.0, total / 1048576.0); status(b); }
         }
         return S_OK;
     }
@@ -206,6 +207,22 @@ struct DlProgress : public IBindStatusCallback {
     STDMETHODIMP OnObjectAvailable(REFIID, IUnknown*) override { return S_OK; }
 };
 }  // namespace
+
+bool downloadWithProgress(const std::wstring& url, const std::wstring& dest, const std::string& label, std::function<void(const std::string&)> status) {
+    DlProgress cb; cb.status = status; cb.label = label;
+    DeleteUrlCacheEntryW(url.c_str());   // 예전에 받은 것을 다시 쓰지 않게
+    const HRESULT hr = URLDownloadToFileW(nullptr, url.c_str(), dest.c_str(), 0, &cb);
+    std::error_code ec;
+    return SUCCEEDED(hr) && fs::exists(dest, ec) && fs::file_size(dest, ec) > 0;
+}
+bool extractZip(const std::wstring& zip, const std::wstring& dir) {
+    std::error_code ec; fs::create_directories(dir, ec);
+    wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring tar = std::wstring(sys) + L"\\tar.exe";
+    DWORD code = 1;
+    runProcess(L"\"" + tar + L"\" -xf \"" + zip + L"\" -C \"" + dir + L"\"", [](const std::string&) {}, nullptr, code);
+    return code == 0;
+}
 
 bool ffInstall(const std::wstring& toolsDir, std::function<void(const std::string&)> status, std::string& err) {
     std::error_code ec; fs::create_directories(toolsDir, ec);

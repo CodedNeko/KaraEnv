@@ -4,7 +4,10 @@
 #    배포용 ZIP을 만들어 GitHub 릴리스로 올립니다.
 #  - SignPath 승인 전(SIGNPATH_API_TOKEN 비밀값이 없을 때)에는 서명 없이 릴리스합니다.
 #  - Actions 탭 → Release → Run workflow 로도 실행할 수 있습니다. 'release'를 켜 두면
-#    src/win/app.rc 의 버전으로 v<버전> 태그와 릴리스를 만들고, 끄면 ZIP만 아티팩트로 남깁니다.
+#    src/version.h 의 버전으로 v<버전> 태그와 릴리스를 만들고, 끄면 ZIP만 아티팩트로 남깁니다.
+#  - 앱의 자동 업데이트는 이 릴리스의 KaraEnv-<버전>-win64.zip 과 SHA256SUMS.txt 를 씁니다.
+#    두 파일 이름을 바꾸면 src/win/updater.cpp 도 같이 고쳐야 합니다.
+#  - yt-dlp · Deno · FFmpeg 는 ZIP에 넣지 않습니다 (앱이 필요할 때 각 공식 릴리스에서 받음).
 name: Release
 
 on:
@@ -13,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Create GitHub release v<version> (version from src/win/app.rc)"
+        description: "Create GitHub release v<version> (version from src/version.h)"
         type: boolean
         default: true
 
@@ -34,14 +37,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 zip unzip
 
-      - name: Read version from src/win/app.rc
+      - name: Read version from src/version.h
         id: ver
         run: |
-          VER=$(sed -n 's/.*VALUE "ProductVersion", "\([0-9.]*\)".*/\1/p' src/win/app.rc)
+          VER=$(sed -n 's/^#define KARAENV_VERSION "\([0-9.]*\)".*/\1/p' src/version.h)
+          [ -n "$VER" ] || { echo "::error::KARAENV_VERSION not found in src/version.h"; exit 1; }
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "KaraEnv $VER"
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$VER" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match version $VER in src/win/app.rc"; exit 1
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version $VER in src/version.h"; exit 1
           fi
 
       - name: Build KaraEnv.exe
@@ -94,25 +98,20 @@ jobs:
         if: env.SIGNPATH_API_TOKEN != ''
         run: cp signed/KaraEnv.exe out/KaraEnv.exe
 
-      - name: Package release ZIP (with yt-dlp, Deno, FFmpeg from their official releases)
+      - name: Package release ZIP
         run: |
           set -e
           VER=${{ steps.ver.outputs.version }}
           P=pkg/KaraEnv
-          mkdir -p "$P/tools" "$P/presets" "$P/LICENSES" dl
+          mkdir -p "$P/presets" "$P/LICENSES"
           cp out/KaraEnv.exe "$P/"
           cp -r dic "$P/dic"
           cp README.md CODE_SIGNING_POLICY.md PRIVACY.md LICENSE THIRD_PARTY_NOTICES.md "$P/"
           cp dist/*.txt "$P/"
           cp dist/LICENSES/* "$P/LICENSES/"
-          curl -fsSL -o "$P/tools/yt-dlp.exe" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
-          curl -fsSL -o dl/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip
-          unzip -o -q dl/deno.zip -d dl/deno && cp dl/deno/deno.exe "$P/tools/"
-          curl -fsSL -o dl/ffmpeg.zip https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
-          unzip -o -q dl/ffmpeg.zip -d dl/ffmpeg && cp "$(find dl/ffmpeg -name ffmpeg.exe | head -1)" "$P/tools/"
           (cd pkg && zip -r -9 -q "../KaraEnv-$VER-win64.zip" KaraEnv)
           ls -la "KaraEnv-$VER-win64.zip"
-          sha256sum "KaraEnv-$VER-win64.zip" out/KaraEnv.exe | tee SHA256SUMS.txt
+          { sha256sum "KaraEnv-$VER-win64.zip"; (cd out && sha256sum KaraEnv.exe); } | tee SHA256SUMS.txt
 
       - name: Keep the ZIP as a workflow artifact
         uses: actions/upload-artifact@v4
@@ -130,17 +129,22 @@ jobs:
           VER=${{ steps.ver.outputs.version }}
           TAG="v$VER"
           if [ "${GITHUB_REF_TYPE}" != "tag" ] && gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::Release $TAG already exists. Bump the version in src/win/app.rc first."; exit 1
+            echo "::error::Release $TAG already exists. Bump the version in src/version.h first."; exit 1
           fi
           if [ -n "$SIGNPATH_API_TOKEN" ]; then SIGNED="KaraEnv.exe is code-signed. Free code signing provided by SignPath.io, certificate by SignPath Foundation."; else SIGNED="This build is not code-signed yet (SignPath Foundation application pending). Windows SmartScreen may show a warning: choose 'More info' → 'Run anyway'."; fi
-          cat > notes.md <<EOF
+          : > notes.md
+          # release-notes.md 가 있으면 맨 위에 (앱의 업데이트 창에 그대로 보임)
+          if [ -f release-notes.md ]; then cat release-notes.md >> notes.md; printf '\n\n---\n\n' >> notes.md; fi
+          cat >> notes.md <<EOF
           KaraEnv $VER for Windows 10/11 (64-bit).
 
           Download **KaraEnv-$VER-win64.zip**, extract it to a normal folder (e.g. Documents) and run \`KaraEnv.exe\`. See \`READ ME FIRST.txt\` inside the ZIP.
 
           $SIGNED
 
-          Bundled third-party tools (unmodified official releases): yt-dlp, Deno, FFmpeg (GPL build by yt-dlp/FFmpeg-Builds). See THIRD_PARTY_NOTICES.md.
+          Already using KaraEnv 2.39 or later? It updates itself: Settings → Program update (or the badge in the sidebar).
+
+          yt-dlp, Deno and FFmpeg are not included. KaraEnv downloads them from their official GitHub releases the first time you need them. See THIRD_PARTY_NOTICES.md.
 
           [Code signing policy](${{ github.server_url }}/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md) · [Privacy policy](${{ github.server_url }}/${{ github.repository }}/blob/main/PRIVACY.md)
           EOF

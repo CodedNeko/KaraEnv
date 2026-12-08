@@ -1,9 +1,10 @@
 #include <winuser.h>
+#include "../version.h"
 IDI_APP ICON "app.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 1 VERSIONINFO
-FILEVERSION 2,38,0,0
-PRODUCTVERSION 2,38,0,0
+FILEVERSION KARAENV_VER_MAJOR,KARAENV_VER_MINOR,KARAENV_VER_PATCH,0
+PRODUCTVERSION KARAENV_VER_MAJOR,KARAENV_VER_MINOR,KARAENV_VER_PATCH,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -15,8 +16,8 @@ BEGIN
       VALUE "LegalCopyright", "Copyright (c) 2026 CodedNeko. MIT License."
       VALUE "OriginalFilename", "KaraEnv.exe"
       VALUE "InternalName", "KaraEnv"
-      VALUE "FileVersion", "2.38.0"
-      VALUE "ProductVersion", "2.38.0"
+      VALUE "FileVersion", KARAENV_VERSION
+      VALUE "ProductVersion", KARAENV_VERSION
     END
   END
   BLOCK "VarFileInfo"

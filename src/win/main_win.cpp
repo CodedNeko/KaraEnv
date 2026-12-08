@@ -49,6 +49,8 @@ void appLog(const std::string& msg);   // japanese_win.cpp
 #include "youtube.h"
 #include "video_ff.h"
 #include "winapp.h"
+#include "updater.h"
+#include "../version.h"
 
 namespace fs = std::filesystem;
 using namespace kara;
@@ -475,7 +477,11 @@ void act::addUrl(const std::string& url0, const std::string& title) {
     if (!ytValidUrl(url)) { g.notify("http로 시작하는 유튜브 링크를 붙여 넣어 주세요"); return; }
     QueueItem it; it.id = ++gNextId; it.isUrl = true; it.source = url; it.title = title.empty() ? url : title; it.st = QueueItem::Waiting;
     { std::lock_guard<std::mutex> lk(g.qmx); g.queue.push_back(it); }
-    g.notify(g.ytdlpFound ? "예약됨 · 받는 중" : "예약됨 · 설정 페이지에서 유튜브 도구를 먼저 설치하세요", 5);
+    if (g.ytdlpFound || g.toolsBusy) g.notify(g.ytdlpFound ? "예약됨 · 받는 중" : "예약됨 · 유튜브 도구를 받는 중이에요", 5);
+    else {   // 처음 유튜브를 쓸 때 도구(yt-dlp · Deno)를 공식 GitHub 릴리스에서 받아 둠 → 끝나면 이어서 받음
+        g.notify("예약됨 · 유튜브 도구를 처음 한 번 받는 중이에요 (1~2분)", 6);
+        act::installTools();
+    }
     saveSettings();
 }
 void act::addFiles() {
@@ -887,6 +893,7 @@ static void downloadLoop() {
     CoUninitialize();
 }
 static std::thread gInstaller;
+static std::string gPendingSearch;   // 도구를 받는 동안 기다리는 유튜브 검색어
 void act::installTools() {
     if (g.toolsBusy) return;
     g.toolsBusy = true; g.toolsMsg = "준비 중…";
@@ -901,6 +908,8 @@ void act::installTools() {
             g.toolsMsg = ok ? "설치 완료 · 유튜브 링크를 예약할 수 있어요" : err;
             g.notify(ok ? "유튜브 도구 설치 완료" : err, 5);
             if (ok) { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.st == QueueItem::Failed && q.isUrl) { q.st = QueueItem::Waiting; q.err.clear(); } }
+            const std::string q = gPendingSearch; gPendingSearch.clear();
+            if (!q.empty() && g.yts.open) { if (ok) act::ytSearch(q); else { g.yts.busy = false; g.yts.msg = err; } }
         });
     });
 }
@@ -922,6 +931,83 @@ void act::installFfmpeg() {
             g.notify(ok ? "FFmpeg 설치 완료" : err, 5);
         });
     });
+}
+
+// =====================================================================  프로그램 업데이트 (GitHub 최신 릴리스)
+static HWND gHwnd = nullptr;
+static std::thread gUpdThread;
+static upd::Release gRel;          // 마지막으로 확인한 최신 릴리스
+static fs::path gRelaunch;         // 업데이트를 바꿔 넣은 뒤 다시 실행할 exe
+static std::atomic<bool> gUpdBusy{false};
+static void joinUpd() { if (gUpdThread.joinable()) { if (gUpdBusy) gUpdThread.detach(); else gUpdThread.join(); } }
+void act::checkUpdate(bool manual) {
+    auto& U = g.upd;
+    if (gUpdBusy || U.state == App::UpdateUI::Downloading || U.state == App::UpdateUI::Ready) return;
+    U.state = App::UpdateUI::Checking; U.msg = "새 버전 확인 중…";
+    joinUpd();
+    gUpdBusy = true;
+    gUpdThread = std::thread([manual] {
+        upd::Release r; std::string err;
+        const bool ok = upd::fetchLatest(r, err);
+        gUpdBusy = false;
+        postUi([ok, r, err, manual] {
+            auto& U = g.upd;
+            if (!ok) {
+                U.state = App::UpdateUI::Failed; U.msg = err;
+                appLog("업데이트 확인 실패: " + err);
+                if (manual) g.notify(err, 5);
+                return;
+            }
+            gRel = r;
+            U.latest = r.version; U.notes = r.notes; U.page = r.page; U.sizeMB = r.zipBytes / (1024.0 * 1024.0);
+            if (upd::compareVersions(r.version, KARAENV_VERSION) > 0) {
+                U.state = App::UpdateUI::Available;
+                U.msg = "새 버전 " + r.version + "이 나왔어요";
+                appLog("새 버전 있음: " + r.version);
+                if (manual) U.popup = true;
+                else if (U.skipped != r.version) g.notify("KaraEnv " + r.version + " 업데이트가 있어요 · 왼쪽 아래 배지를 눌러 주세요", 6);
+            } else {
+                U.state = App::UpdateUI::UpToDate;
+                U.msg = std::string("최신 버전이에요 (") + KARAENV_VERSION + ")";
+                if (manual) g.notify(U.msg);
+            }
+        });
+    });
+}
+void act::installUpdate() {
+    auto& U = g.upd;
+    if (gUpdBusy || U.state != App::UpdateUI::Available || gRel.zipUrl.empty()) return;
+    U.state = App::UpdateUI::Downloading; U.msg = "받을 준비 중…";
+    joinUpd();
+    gUpdBusy = true;
+    const upd::Release r = gRel;
+    gUpdThread = std::thread([r] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        fs::path staged; std::string err;
+        const bool ok = upd::prepare(r, [](const std::string& m) { postUi([m] { g.upd.msg = m; }); }, staged, err);
+        CoUninitialize();
+        gUpdBusy = false;
+        postUi([ok, staged, err, r] {
+            auto& U = g.upd;
+            if (!ok) { U.state = App::UpdateUI::Available; U.msg = err; appLog("업데이트 받기 실패: " + err); g.notify(err, 6); return; }
+            if (g.recording) stopRecording();   // 녹음 중이면 먼저 저장
+            fs::path exe; std::string e2;
+            if (!upd::apply(staged, exe, e2)) { U.state = App::UpdateUI::Available; U.msg = e2; appLog("업데이트 적용 실패: " + e2); g.notify(e2, 6); return; }
+            U.state = App::UpdateUI::Ready; U.msg = "KaraEnv " + r.version + "로 다시 시작하는 중…";
+            appLog("업데이트 준비 완료 → 다시 시작: " + r.version);
+            gRelaunch = exe;
+            if (gHwnd) PostMessageW(gHwnd, WM_CLOSE, 0, 0);
+        });
+    });
+}
+void act::skipUpdate() {
+    g.upd.skipped = g.upd.latest; g.upd.popup = false;
+    saveSettings();
+}
+void act::openReleasePage() {
+    const std::string url = g.upd.page.empty() ? std::string("https://github.com/") + KARAENV_GITHUB_REPO + "/releases/latest" : g.upd.page;
+    if (url.rfind("https://github.com/", 0) != 0) return;   // GitHub 페이지만 엶
+    ShellExecuteW(nullptr, L"open", W(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 // =====================================================================  기타 동작
@@ -1294,7 +1380,12 @@ void act::ytSearch(const std::string& q0) {
     const int gen = ++S.gen; gYtsGen = gen;
     if (q.empty()) { S.busy = false; S.msg = "검색할 제목이나 가수를 입력하세요"; return; }
     const YtTools tools = currentTools();
-    if (tools.ytdlp.empty()) { S.busy = false; S.msg = "유튜브 도구가 없어요 · 설정 → 유튜브 도구에서 설치하세요"; return; }
+    if (tools.ytdlp.empty()) {   // 처음 쓸 때: 도구를 받고 나서 이어서 검색
+        gPendingSearch = q; S.busy = true;
+        S.msg = "유튜브 도구를 처음 한 번 받는 중이에요 (1~2분) · 끝나면 바로 검색해요";
+        act::installTools();
+        return;
+    }
     S.busy = true; S.msg = "유튜브에서 찾는 중…";
     std::thread([tools, q, gen] {
         std::vector<YtHit> hits; std::string err;
@@ -1318,7 +1409,6 @@ void act::ytSearchClose() {
     cleanThumbCache();   // 검색 결과 작은 그림 정리
 }
 
-static HWND gHwnd = nullptr;
 // 화면 테마: 윈도우 앱 모드(라이트/다크) 읽기, 창 제목줄 색 맞추기
 bool act::systemLightTheme() {
     static double last = -10; static bool light = false;
@@ -1431,7 +1521,7 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     OleInitialize(nullptr);   // 끌어 놓기 (RegisterDragDrop)
@@ -1447,6 +1537,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) q.id = ++gNextId; }
     cleanOrphanMedia();   // 예약 목록에서 지운 곡의 받은 파일
     cleanThumbCache();
+    upd::cleanup();       // 지난 업데이트가 남긴 파일
+    if (cmdLine && wcsstr(cmdLine, L"--updated")) {
+        g.upd.justUpdated = true;
+        g.notify(std::string("KaraEnv ") + KARAENV_VERSION + "로 업데이트했어요", 6);
+        appLog(std::string("업데이트 완료: ") + KARAENV_VERSION);
+    }
 
     // 오디오
     ma_context_config cc = ma_context_config_init();
@@ -1478,6 +1574,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     gDropTarget = new DropTarget(hwnd);
     RegisterDragDrop(hwnd, gDropTarget);
     loadTjBgImage();   // 노래방 모드 배경 사진
+    if (g.upd.autoCheck) act::checkUpdate(false);   // 새 버전 확인 (백그라운드)
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1551,6 +1648,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (gDl.joinable()) gDl.join();
     if (gInstaller.joinable()) gInstaller.join();
     if (gFfInstaller.joinable()) { if (g.ffBusy) gFfInstaller.detach(); else gFfInstaller.join(); }   // 받는 중이면 기다리지 않음
+    joinUpd();
     vff::close();
     if (g.recording) stopRecording();
     retryPendingDeletes();
@@ -1572,5 +1670,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     DestroyWindow(hwnd); UnregisterClassW(wc.lpszClassName, hInst);
     MFShutdown();
     CoUninitialize();
+    if (!gRelaunch.empty()) {   // 업데이트한 새 프로그램 실행
+        std::wstring cmd = L"\"" + gRelaunch.wstring() + L"\" --updated";
+        STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+        const std::wstring dir = gRelaunch.parent_path().wstring();
+        if (CreateProcessW(gRelaunch.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+    }
     return 0;
 }
