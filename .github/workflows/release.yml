@@ -3,13 +3,19 @@
 #    SignPath 설정이 되어 있으면 서명을 요청(승인자가 SignPath에서 직접 승인)한 뒤,
 #    배포용 ZIP을 만들어 GitHub 릴리스로 올립니다.
 #  - SignPath 승인 전(SIGNPATH_API_TOKEN 비밀값이 없을 때)에는 서명 없이 릴리스합니다.
-#  - Actions 탭에서 수동 실행(workflow_dispatch)하면 릴리스 없이 ZIP만 만들어 아티팩트로 남깁니다.
+#  - Actions 탭 → Release → Run workflow 로도 실행할 수 있습니다. 'release'를 켜 두면
+#    src/win/app.rc 의 버전으로 v<버전> 태그와 릴리스를 만들고, 끄면 ZIP만 아티팩트로 남깁니다.
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Create GitHub release v<version> (version from src/win/app.rc)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write   # 릴리스 만들기
@@ -117,11 +123,15 @@ jobs:
             SHA256SUMS.txt
 
       - name: Create GitHub release
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.release)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER=${{ steps.ver.outputs.version }}
+          TAG="v$VER"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ] && gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Bump the version in src/win/app.rc first."; exit 1
+          fi
           if [ -n "$SIGNPATH_API_TOKEN" ]; then SIGNED="KaraEnv.exe is code-signed. Free code signing provided by SignPath.io, certificate by SignPath Foundation."; else SIGNED="This build is not code-signed yet (SignPath Foundation application pending). Windows SmartScreen may show a warning: choose 'More info' → 'Run anyway'."; fi
           cat > notes.md <<EOF
           KaraEnv $VER for Windows 10/11 (64-bit).
@@ -134,4 +144,4 @@ jobs:
 
           [Code signing policy](${{ github.server_url }}/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md) · [Privacy policy](${{ github.server_url }}/${{ github.repository }}/blob/main/PRIVACY.md)
           EOF
-          gh release create "$GITHUB_REF_NAME" "KaraEnv-$VER-win64.zip" SHA256SUMS.txt --title "KaraEnv $VER" --notes-file notes.md
+          gh release create "$TAG" "KaraEnv-$VER-win64.zip" SHA256SUMS.txt --target "$GITHUB_SHA" --title "KaraEnv $VER" --notes-file notes.md
