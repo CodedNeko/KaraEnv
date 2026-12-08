@@ -1,0 +1,22 @@
+// gui.h — KaraEnv GUI 진입점
+#pragma once
+#include <string>
+struct ImFont;
+void guiSetup(ImFont* regular, ImFont* bold, ImFont* japanese, float dpiScale);
+void guiDraw();
+void guiSetPage(int page);
+void guiHelpTest(int jump, const char* query);   // 미리보기용
+void guiOpenLyricsEditor();   // 가사 편집기 열기
+void guiCloseLyricsEditor();
+void guiEditorTestSplit(bool chars);   // 미리보기용
+void guiEditorTestK(int presses, double step);   // 미리보기용: K 싱크 흉내
+void guiEditorTestMerge();
+void guiEditorTestPron(int unit);   // 미리보기용: 싱크 발음 칸에 커서
+void guiEditorPronState();
+void guiEditorTestAllUnits();         // 미리보기용: 고른 블록·발음 출력   // 미리보기용: 영어 블록 병합 + 발음
+void guiOpenExport();   // 미리보기용
+void guiOpenMetaEditor(int queueId);   // 미리보기용
+int guiMetaEditingId();
+void guiMetaTestSearch();
+void guiEditorTestFuriPick(int run);   // 미리보기용: 후리가나 칸의 한자를 누른 것처럼   // 미리보기용: 썸네일 찾기 펼치기   // 곡 정보 창이 열려 있으면 그 곡의 예약 번호, 아니면 -1
+bool guiDropLyrics(const std::string& content, const std::string& ext);   // 끌어 놓은 가사 파일 → 열린 편집기 (안 열려 있으면 false)

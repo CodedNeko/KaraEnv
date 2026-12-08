@@ -1,0 +1,256 @@
+// app.h — GUI와 플랫폼 계층이 공유하는 앱 상태 + 동작(act::) 선언
+//  GUI(gui.cpp)는 ImGui와 이 파일만 사용 → 리눅스 미리보기로도 같은 화면을 그릴 수 있음
+#pragma once
+#include "karaoke.h"
+#include "lyrics.h"
+#include "params.h"
+#include "voice_engine.h"
+
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+struct QueueItem {
+    enum Status { Waiting, Downloading, Ready, Failed };
+    int id = 0;
+    std::string title, source;   // source: URL 또는 파일 경로(UTF-8)
+    bool isUrl = false;
+    Status st = Waiting;
+    float progress = 0;
+    std::string stage, err;      // 진행 단계 설명, 오류
+    std::string audioPath, videoPath;  // UTF-8 로컬 경로 (영상: 노래방 모드 배경 '유튜브 영상'일 때만 받음)
+    std::string ytId, metaArtist, metaTrack, uploader;  // 가사 검색용 (유튜브 메타데이터)
+    std::string userTitle, userArtist;   // 사용자가 고친 곡 정보 (비어 있으면 자동)
+    bool videoFetching = false;          // 영상만 따로 받는 중
+    bool mv = false;                     // '뮤직 비디오': 켜 두면 이 곡은 기본·노래방 모드 모드 모두 배경에 영상을 틂
+    std::string userThumb;               // 사용자가 고른 썸네일 (cache/thumbs 안에 복사한 이미지, UTF-8 경로)
+    bool hasUserMeta() const { return !userTitle.empty() || !userArtist.empty(); }
+    std::string displayTitle() const {   // 목록·위쪽 막대에 보일 이름
+        if (hasUserMeta()) return userArtist.empty() ? userTitle : userTitle.empty() ? userArtist : userArtist + " - " + userTitle;
+        return title.empty() ? source : title;
+    }
+};
+
+struct LyricsHit { std::string track, artist; double duration = 0; bool synced = false, word = false; };
+
+struct RecFile { std::string name, path; double seconds = 0; uint64_t bytes = 0; };
+
+struct App {
+    kara::Params p;
+    kara::VoiceEngine* voice = nullptr;
+    kara::Recorder* rec = nullptr;
+    kara::Out2Bridge* out2 = nullptr;
+
+    struct Status {
+        std::string inName = "-", outName = "-", out2Name = "-", modeText = "-";
+        uint32_t sr = 48000, block = 0;
+        double estLatencyMs = 0;
+        float cpu = 0;
+        bool deviceOk = false, deviceLost = false, out2Ok = false;
+        float inPk = 0, outPk = 0, voicePk = 0, compGr = 0, deessGr = 0;
+        double out2FillMs = 0; uint32_t out2Underruns = 0;
+    } st;
+
+    // 장치 설정
+    std::vector<std::string> inDevs, outDevs;
+    int selIn = 0, selOut = 0, selOut2 = 0;
+    bool wantExclusive = false;   // 켤 때마다 공유 모드로 시작 (설정에서 독점을 고르면 그 실행 동안만)
+    bool karaoke = false;         // VOICE EFFECT APPLY: 마이크에 효과를 입혀 내보냄. 켤 때마다 꺼진 채 시작 (꺼져 있으면 마이크를 열지 않고 반주만 재생)
+
+    // 현재 곡
+    struct Song {
+        bool loaded = false, loading = false, playing = false, starved = false;
+        std::string title, loadMsg;
+        double lenSec = 0, posSec = 0;   // 원곡 시간 기준
+        int mrKey = 0; float tempo = 1.0f;
+        float bpm = 0; int keyRoot = 0; bool keyMinor = false; bool analyzed = false;
+        float procProgress = 1.0f;       // 키/템포 처리 진행률
+        uint64_t thumbTex = 0; int thumbW = 0, thumbH = 0;   // 유튜브 썸네일 (노래방 모드 제목 화면)
+        int queueId = -1;
+    } song;
+
+    // 노래방 모드 (전체 화면 노래방 화면)
+    struct TjUI {
+        bool on = false;
+        bool liveScore = false;     // 실시간 채점(점수·판정·콤보·음정 레인) 표시 — 기본 꺼짐, S 키
+        bool lyricsOn = true;       // 노래방 모드에서 싱크 가사 보이기 (L 키)
+        float bigLyrics = 1.5f;     // 채점을 껐을 때 가사 배율 ×1.0(채점 켬과 같음) ~ ×1.5, - / = 키
+        double nextAt = 0;          // 곡이 끝난 뒤 점수를 보여 주고 다음 곡으로 넘어갈 시각
+        // 배경: 0~7 그려서 만드는 배경 (기본·별빛·레트로 그리드·보케·바다·무대 조명·벚꽃·이퀄라이저) · 8 내 사진 · 9 내 동영상 · 10 유튜브 영상
+        int bg = 0;
+        std::string bgImage, bgVideo;   // UTF-8 경로 (사진은 backgrounds/ 에 복사해 둔 것, 동영상은 원래 자리)
+        float bgDim = 0.35f;            // 사진·영상을 어둡게 (가사가 잘 보이게)
+    } tj;
+    struct BgTex { uint64_t tex = 0; int w = 0, h = 0; std::string status; } bgImg, bgVid;   // 노래방 모드 배경 사진 · 동영상 프레임
+
+    // 탐색기에서 파일을 끌어 오는 중 (음악·영상 → 예약 목록, 가사 파일 → 싱크 가사)
+    struct DropUI {
+        bool active = false;
+        int nAudio = 0, nLyrics = 0, nImage = 0, nOther = 0;
+        float x = 0, y = 0;      // 창 안 좌표 (ImGui 좌표)
+    } drop;
+
+    // 곡 정보 창의 썸네일 미리보기
+    struct MetaThumb { uint64_t tex = 0; int forId = -1; bool loading = false; } metaThumb;
+
+    // 예약 목록
+    std::mutex qmx;
+    std::vector<QueueItem> queue;
+    bool autoNext = true;
+
+    // 음정 그래프/점수
+    std::deque<kara::PitchPoint> pitch;   // 최근 10초
+    double pitchNow = 0;                  // 그래프 오른쪽 끝 시간
+    kara::Scorer scorer;
+    bool pitchGraphOn = true;
+    bool kVideo = false;           // 기본 모드 가사 화면에 유튜브 영상 (Y 키)
+    bool kLyrics = true;           // 기본 모드에서 싱크 가사 보이기 (L 키)
+    bool songMV = false;           // 지금 곡에 '뮤직 비디오'를 체크했는지 (매 프레임 갱신)
+    bool lyricsPanelVisible = false;   // 이번 프레임에 기본 모드 가사 화면을 그렸는지 (영상 풀기 여부)
+    float uiScale = 1.0f;                 // 화면 크기 배율 (윈도우 배율에 곱함) 0.9 ~ 2.0, Ctrl + = / - / 0
+    int theme = 0;                        // 화면 테마: 0 나이트, 1 라이트, 2 시스템 설정 따름             // 기본 화면 노래방 무대의 음정 그래프 표시
+    kara::Scale songScale;                // 점수 기준 스케일
+    bool scoring = false;
+    int finalScore = -1; float finalAcc = 0, finalStab = 0, finalCov = 0;
+
+    // 가사
+    struct LyricsUI {
+        std::shared_ptr<const kara::Lyrics> data;
+        std::string status = "곡을 재생하면 가사를 찾습니다";
+        bool busy = false, approx = false;   // approx: 곡 길이가 달라 싱크가 어긋날 수 있음
+        double offset = 0;                   // 가사 시간 = 재생 위치 - offset
+        bool showSearch = false, searching = false;
+        std::vector<LyricsHit> hits;
+        std::string searchMsg;
+        // 표시 설정
+        int style = 0;                       // 0 TJ 스타일, 1 KY 스타일, 2 모던
+        bool rubyOn = true, furiOn = true, introOn = true, customColors = false;
+        bool autoOnline = true;   // 곡을 틀 때 온라인(LRCLIB·유튜브 자막)에서 가사를 자동으로 찾기
+        float scale = 1.0f;
+        uint32_t colors[4] = {0, 0, 0, 0};   // 부를 글자, 부를 테두리, 부른 글자, 부른 테두리 (ImU32)
+        // 첫 소절 싱크 안내: 처음 찾은 가사·검색해서 고른 가사는 첫 가사가 시작되는 순간에 맞추도록 이끎
+        struct SyncGuide {
+            bool active = false;
+            bool fromStart = true;           // 첫 소절 전에 시작했는지 (아니면 곡 중간에 가사를 고른 것)
+            double firstT = 0;               // 첫 가사 줄 시각 (가사 시간)
+            std::string firstText;
+            double doneUntil = 0;            // 맞춘 뒤 잠깐 보여 줄 완료 안내
+            std::string doneMsg;
+        } guide;
+    } lyrics;
+
+    // 유튜브 검색 (예약 칸에 제목·가수를 입력했을 때)
+    struct YtSearchUI {
+        struct Hit { std::string id, title, channel; double dur = 0; long long views = 0; uint64_t tex = 0; bool added = false; };
+        bool open = false, busy = false;
+        std::string query, msg;
+        std::vector<Hit> hits;
+        int gen = 0;
+    } yts;
+
+    // 썸네일 찾기 (곡 정보 창): 0 Apple Music · 1 Deezer · 2 YouTube
+    struct ThumbSearchUI {
+        struct Hit { std::string title, sub; std::vector<std::string> urls; bool yt = false; uint64_t tex = 0; };
+        bool busy = false, picking = false;
+        int source = 0, forId = -1, gen = 0, pickIndex = -1;
+        std::string msg;
+        std::vector<Hit> hits;
+    } ts;
+
+    // 녹음
+    bool recording = false, autoRecord = false;
+    double recSec = 0;
+    std::vector<RecFile> recordings;
+    std::string lastRecName;
+
+    // 프리셋
+    std::vector<std::string> userPresets;
+    std::string currentPreset;
+
+    // 유튜브 도구
+    bool ytdlpFound = false, denoFound = false, toolsBusy = false;
+    std::string toolsMsg;
+    bool ffmpegFound = false, ffBusy = false;   // FFmpeg: TJ 동영상 배경용 영상 코덱
+    std::string ffMsg;
+
+    // 알림
+    std::string toast; double toastUntil = 0;
+    void notify(const std::string& m, double sec = 3.5);
+};
+extern App g;
+
+namespace act {
+double now();
+// 곡/예약
+void addUrl(const std::string& url, const std::string& title = std::string());
+void ytSearch(const std::string& query);   // 유튜브 검색 (결과는 g.yts)
+void ytSearchClose();
+void addFiles();
+void setSongMeta(int queueId, const std::string& title, const std::string& artist, bool refindLyrics);   // 곡 정보(제목·가수) 고치기, 둘 다 비우면 자동으로
+void setSongThumb(int queueId, const std::string& imagePath);   // 썸네일 바꾸기 (빈 경로 = 원래대로)
+bool pickImageFile(std::string& u8path);
+void thumbSearch(int queueId, int source, const std::string& query);   // 음원 사이트·유튜브에서 썸네일 찾기
+void thumbPick(int hitIndex);
+void thumbSearchClose();
+bool pickTjBgImage();    // 노래방 모드 배경 사진 고르기 (backgrounds/ 에 복사, 성공하면 true)
+bool pickTjBgVideo();    // 노래방 모드 배경 동영상 고르기 (경로만 기억)
+void installFfmpeg();    // FFmpeg(영상 코덱) 받아 설치
+void metaThumbLoad(int queueId);    // 곡 정보 창 미리보기 썸네일 불러오기
+void metaThumbRelease();
+void lyricsRefind(const std::string& track, const std::string& artist, const std::string& title);   // 고친 곡 정보로 가사 다시 찾기
+void addFilePaths(const std::vector<std::string>& u8paths);   // 음악·영상 파일들을 예약 목록에 (끌어 놓기)
+void playQueue(int id);
+void removeQueue(int id);
+void moveQueue(int id, int dir);
+void setQueueMV(int id, bool on);   // 예약 곡 '뮤직 비디오' 체크
+void togglePlay();
+void stopSong();
+void nextSong();
+void seek(double origSec);
+void setKeyTempo(int semis, float tempo);
+// 장치
+void applyDevices();
+void setKaraoke(bool on);   // VOICE EFFECT APPLY 켜기/끄기 (오디오 장치를 마이크 포함/제외로 다시 엶)
+void applyOut2();
+// 녹음
+void toggleRecord();
+void openRecFolder();
+void openRecording(const std::string& path);
+void refreshRecordings();
+// 프리셋
+void savePreset(const std::string& name);
+void loadPreset(const std::string& name);
+void deletePreset(const std::string& name);
+void builtinPreset(int idx);
+int builtinPresetCount();
+const char* builtinPresetName(int idx);
+const char* builtinPresetDesc(int idx);
+// 가사
+void lyricsSearch(const std::string& q);
+void lyricsPick(int hitIndex);
+void lyricsOffset(double delta);
+void lyricsSetOffset(double v);
+void lyricsTap();
+void lyricsSyncConfirm();   // 첫 소절 싱크 안내: '맞아요' (이 곡의 싱크 확인됨으로 저장)
+void lyricsSyncDismiss();   // 안내 닫기 (이번 재생만, 다음에 다시 안내)
+void lyricsSyncReplay();    // 첫 소절 몇 초 전으로 돌아가 다시 듣기
+void lyricsAutoAlign();
+void lyricsOpenFile();
+void lyricsOpenPath(const std::string& u8path);   // 가사 파일을 지금 곡의 싱크 가사로 (끌어 놓기)
+// 가사 파일 고르기 (lrc·srt·ass·vtt·txt) → UTF-8 내용과 확장자
+bool pickLyricsFile(std::string& content, std::string& ext);
+// 텍스트 파일로 저장 (저장 대화상자). bom: UTF-8 BOM 붙이기. 저장한 경로는 savedPath
+bool saveTextFile(const std::string& suggestedName, const std::string& ext, const std::string& filterDesc, const std::string& content, bool bom,
+                  std::string& savedPath);
+void lyricsRetry();
+void lyricsApplyEdit(const std::string& lrc);   // 가사 편집 저장 (LRC, 시간은 곡 시간 그대로 · 싱크 0)
+// 기타
+void installTools();
+void resetHowl();
+void tapTempo();
+void setTjMode(bool on);
+bool systemLightTheme();       // 윈도우가 라이트 모드인가 (앱 테마)
+void themeChanged(bool light); // 테마가 바뀜 → 창 제목줄 색      // 노래방 모드 켜기/끄기 (전체 화면)
+void openCacheFolder();
+}  // namespace act

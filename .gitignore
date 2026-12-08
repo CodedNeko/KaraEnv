@@ -1,0 +1,21 @@
+# 빌드 결과
+/build/obj/
+/out/
+/pkg/
+/dl/
+*.exe
+*.o
+*.res
+*.zip
+# 실행하면 생기는 개인 파일
+KaraEnv.ini
+KaraEnv.log
+/cache/
+/Recordings/
+/backgrounds/
+/presets/
+/tools/
+# 테스트·미리보기 바이너리
+/tests/*
+!/tests/*.cpp
+/preview/preview

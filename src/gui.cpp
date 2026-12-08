@@ -1,0 +1,3006 @@
+// gui.cpp — KaraEnv 모노크롬 GUI (Dear ImGui)
+//  플랫폼 독립: ImGui + app.h 만 사용. 아이콘/노브/토글은 전부 직접 그림(폰트 무관).
+#include "gui.h"
+
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstdarg>
+#include <cstdio>
+#include <string>
+
+#include "app.h"
+#include "japanese.h"
+#include "furi_suggest.h"
+#include "jp_mecab.h"
+#include "lyrics_export.h"
+#include "imgui.h"
+#include "imgui_internal.h"
+#include <cfloat>
+
+using namespace kara;
+
+namespace ui {
+// ------------------------------------------------------------------ 팔레트 (모노크롬)
+// 색 (테마에 따라 바뀜: 나이트 / 라이트). C_WHITE = 강조색(나이트에선 흰색, 라이트에선 거의 검정), C_BLACK = 강조색 위 글자
+ImU32 C_BG = IM_COL32(10, 10, 11, 255);
+ImU32 C_SIDE = IM_COL32(15, 15, 17, 255);
+ImU32 C_CARD = IM_COL32(21, 21, 23, 255);
+ImU32 C_CARD2 = IM_COL32(30, 30, 33, 255);
+ImU32 C_LINE = IM_COL32(40, 40, 44, 255);
+ImU32 C_FAINT = IM_COL32(70, 70, 76, 255);
+ImU32 C_DIM = IM_COL32(142, 142, 148, 255);
+ImU32 C_TEXT = IM_COL32(236, 236, 238, 255);
+ImU32 C_WHITE = IM_COL32(255, 255, 255, 255);
+ImU32 C_BLACK = IM_COL32(10, 10, 11, 255);
+ImU32 C_HOVSTRONG = IM_COL32(225, 225, 228, 255);   // 강조 버튼에 마우스
+ImU32 C_CARDHOV = IM_COL32(27, 27, 30, 255);        // 목록 줄에 마우스
+ImU32 C_POPUP = IM_COL32(18, 18, 20, 252);          // 팝업 창 배경
+ImU32 C_SCREEN = IM_COL32(14, 14, 16, 255);         // 그래프 화면 배경
+ImU32 C_GRID = IM_COL32(255, 255, 255, 255);        // 그래프 눈금 (알파와 함께)
+ImU32 C_SELROW = IM_COL32(36, 40, 58, 255);         // 선택한 줄
+ImU32 C_SELLINE = IM_COL32(90, 120, 200, 140);
+ImU32 C_SELDESC = IM_COL32(60, 60, 64, 255);        // 선택한 카드(강조색) 위 보조 글자
+static bool gLightNow = false;
+
+ImFont *F = nullptr, *FB = nullptr, *FJ = nullptr;
+float S = 1.0f;
+inline float px(float v) { return v * S; }
+inline ImU32 alpha2(ImU32 c, int a) { return (c & 0x00FFFFFF) | ((ImU32)std::clamp(a, 0, 255) << 24); }   // 색 + 알파값(0~255)
+inline ImU32 alpha(ImU32 c, float a) { return (c & 0x00FFFFFF) | ((ImU32)(std::clamp(a, 0.0f, 1.0f) * ((c >> 24) & 0xFF)) << 24); }
+
+struct FontScope {
+    FontScope(ImFont* f, float size) { ImGui::PushFont(f, size * S); }
+    ~FontScope() { ImGui::PopFont(); }
+};
+void TextCol(ImU32 col, const char* fmt, ...) {
+    char buf[512]; va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
+    ImGui::PushStyleColor(ImGuiCol_Text, col); ImGui::TextUnformatted(buf); ImGui::PopStyleColor();
+}
+// SetCursorScreenPos로 되돌린 뒤 경계 검사를 만족시키기 위한 0크기 아이템
+void RestoreCursor(ImVec2 save) { ImGui::SetCursorScreenPos(ImVec2(save.x, save.y - ImGui::GetStyle().ItemSpacing.y)); ImGui::Dummy(ImVec2(0, 0)); }
+void Label(const char* t) { FontScope f(F, 12.5f); TextCol(C_DIM, "%s", t); }
+
+// ------------------------------------------------------------------ 아이콘 (선/면으로 직접 그림)
+enum Icon { IC_MIC, IC_SLIDERS, IC_SPACE, IC_PITCH, IC_REC, IC_GRID, IC_GEAR, IC_PLAY, IC_PAUSE, IC_STOP, IC_NEXT,
+            IC_PLUS, IC_MINUS, IC_CLOSE, IC_UP, IC_DOWN, IC_FOLDER, IC_FILE, IC_LINK, IC_DOT, IC_UNDO, IC_REDO, IC_BARPREV, IC_BARNEXT, IC_EDIT, IC_HELP };
+void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col, float th = 1.6f) {
+    th *= S;
+    switch (ic) {
+        case IC_MIC:
+            dl->AddRect(ImVec2(c.x - r * 0.32f, c.y - r * 0.95f), ImVec2(c.x + r * 0.32f, c.y + r * 0.2f), col, r * 0.32f, 0, th);
+            dl->PathArcTo(ImVec2(c.x, c.y - r * 0.15f), r * 0.62f, 0.15f, IM_PI - 0.15f); dl->PathStroke(col, 0, th);
+            dl->AddLine(ImVec2(c.x, c.y + r * 0.47f), ImVec2(c.x, c.y + r * 0.9f), col, th);
+            dl->AddLine(ImVec2(c.x - r * 0.35f, c.y + r * 0.9f), ImVec2(c.x + r * 0.35f, c.y + r * 0.9f), col, th);
+            break;
+        case IC_SLIDERS:
+            for (int i = -1; i <= 1; ++i) {
+                const float x = c.x + i * r * 0.62f, k = c.y + (i == 0 ? 0.35f : -0.3f) * r * (i == 1 ? -1.0f : 1.0f);
+                dl->AddLine(ImVec2(x, c.y - r * 0.9f), ImVec2(x, c.y + r * 0.9f), col, th);
+                dl->AddCircleFilled(ImVec2(x, k), r * 0.22f, col);
+            }
+            break;
+        case IC_SPACE:
+            dl->AddCircleFilled(ImVec2(c.x - r * 0.6f, c.y), r * 0.16f, col);
+            for (int i = 1; i <= 3; ++i) { dl->PathArcTo(ImVec2(c.x - r * 0.6f, c.y), r * 0.45f * i, -0.9f, 0.9f); dl->PathStroke(col, 0, th); }
+            break;
+        case IC_PITCH:
+            dl->AddCircleFilled(ImVec2(c.x - r * 0.25f, c.y + r * 0.55f), r * 0.3f, col);
+            dl->AddLine(ImVec2(c.x + r * 0.03f, c.y + r * 0.55f), ImVec2(c.x + r * 0.03f, c.y - r * 0.85f), col, th);
+            dl->AddBezierCubic(ImVec2(c.x + r * 0.03f, c.y - r * 0.85f), ImVec2(c.x + r * 0.5f, c.y - r * 0.6f),
+                               ImVec2(c.x + r * 0.7f, c.y - r * 0.35f), ImVec2(c.x + r * 0.55f, c.y - r * 0.05f), col, th);
+            break;
+        case IC_REC: dl->AddCircle(c, r * 0.85f, col, 0, th); dl->AddCircleFilled(c, r * 0.42f, col); break;
+        case IC_GRID:
+            for (int i = 0; i < 4; ++i) {
+                const float x = c.x + ((i & 1) ? 0.12f : -0.82f) * r, y = c.y + ((i & 2) ? 0.12f : -0.82f) * r;
+                dl->AddRect(ImVec2(x, y), ImVec2(x + r * 0.7f, y + r * 0.7f), col, r * 0.15f, 0, th);
+            }
+            break;
+        case IC_GEAR: {
+            for (int i = 0; i < 8; ++i) {
+                const float a = i * IM_PI / 4;
+                dl->AddLine(ImVec2(c.x + std::cos(a) * r * 0.55f, c.y + std::sin(a) * r * 0.55f), ImVec2(c.x + std::cos(a) * r * 0.92f, c.y + std::sin(a) * r * 0.92f), col, th * 1.8f);
+            }
+            dl->AddCircle(c, r * 0.62f, col, 0, th); dl->AddCircle(c, r * 0.25f, col, 0, th);
+            break;
+        }
+        case IC_PLAY: dl->AddTriangleFilled(ImVec2(c.x - r * 0.4f, c.y - r * 0.6f), ImVec2(c.x - r * 0.4f, c.y + r * 0.6f), ImVec2(c.x + r * 0.6f, c.y), col); break;
+        case IC_PAUSE:
+            dl->AddRectFilled(ImVec2(c.x - r * 0.48f, c.y - r * 0.55f), ImVec2(c.x - r * 0.14f, c.y + r * 0.55f), col, r * 0.06f);
+            dl->AddRectFilled(ImVec2(c.x + r * 0.14f, c.y - r * 0.55f), ImVec2(c.x + r * 0.48f, c.y + r * 0.55f), col, r * 0.06f);
+            break;
+        case IC_STOP: dl->AddRectFilled(ImVec2(c.x - r * 0.45f, c.y - r * 0.45f), ImVec2(c.x + r * 0.45f, c.y + r * 0.45f), col, r * 0.1f); break;
+        case IC_NEXT:
+            dl->AddTriangleFilled(ImVec2(c.x - r * 0.55f, c.y - r * 0.55f), ImVec2(c.x - r * 0.55f, c.y + r * 0.55f), ImVec2(c.x + r * 0.3f, c.y), col);
+            dl->AddRectFilled(ImVec2(c.x + r * 0.32f, c.y - r * 0.55f), ImVec2(c.x + r * 0.55f, c.y + r * 0.55f), col);
+            break;
+        case IC_PLUS: dl->AddLine(ImVec2(c.x - r * 0.55f, c.y), ImVec2(c.x + r * 0.55f, c.y), col, th); dl->AddLine(ImVec2(c.x, c.y - r * 0.55f), ImVec2(c.x, c.y + r * 0.55f), col, th); break;
+        case IC_MINUS: dl->AddLine(ImVec2(c.x - r * 0.55f, c.y), ImVec2(c.x + r * 0.55f, c.y), col, th); break;
+        case IC_CLOSE:
+            dl->AddLine(ImVec2(c.x - r * 0.45f, c.y - r * 0.45f), ImVec2(c.x + r * 0.45f, c.y + r * 0.45f), col, th);
+            dl->AddLine(ImVec2(c.x + r * 0.45f, c.y - r * 0.45f), ImVec2(c.x - r * 0.45f, c.y + r * 0.45f), col, th);
+            break;
+        case IC_UP: dl->AddPolyline(std::array<ImVec2, 3>{ImVec2(c.x - r * 0.5f, c.y + r * 0.25f), ImVec2(c.x, c.y - r * 0.25f), ImVec2(c.x + r * 0.5f, c.y + r * 0.25f)}.data(), 3, col, 0, th); break;
+        case IC_DOWN: dl->AddPolyline(std::array<ImVec2, 3>{ImVec2(c.x - r * 0.5f, c.y - r * 0.25f), ImVec2(c.x, c.y + r * 0.25f), ImVec2(c.x + r * 0.5f, c.y - r * 0.25f)}.data(), 3, col, 0, th); break;
+        case IC_FOLDER:
+            dl->AddRect(ImVec2(c.x - r * 0.8f, c.y - r * 0.45f), ImVec2(c.x + r * 0.8f, c.y + r * 0.65f), col, r * 0.12f, 0, th);
+            dl->AddLine(ImVec2(c.x - r * 0.8f, c.y - r * 0.45f), ImVec2(c.x - r * 0.75f, c.y - r * 0.7f), col, th);
+            dl->AddLine(ImVec2(c.x - r * 0.75f, c.y - r * 0.7f), ImVec2(c.x - r * 0.15f, c.y - r * 0.7f), col, th);
+            break;
+        case IC_FILE:
+            dl->AddRect(ImVec2(c.x - r * 0.55f, c.y - r * 0.8f), ImVec2(c.x + r * 0.55f, c.y + r * 0.8f), col, r * 0.12f, 0, th);
+            dl->AddLine(ImVec2(c.x - r * 0.28f, c.y - r * 0.2f), ImVec2(c.x + r * 0.28f, c.y - r * 0.2f), col, th);
+            dl->AddLine(ImVec2(c.x - r * 0.28f, c.y + r * 0.2f), ImVec2(c.x + r * 0.28f, c.y + r * 0.2f), col, th);
+            break;
+        case IC_LINK:
+            dl->AddRect(ImVec2(c.x - r * 0.9f, c.y - r * 0.32f), ImVec2(c.x + r * 0.1f, c.y + r * 0.32f), col, r * 0.32f, 0, th);
+            dl->AddRect(ImVec2(c.x - r * 0.1f, c.y - r * 0.32f), ImVec2(c.x + r * 0.9f, c.y + r * 0.32f), col, r * 0.32f, 0, th);
+            break;
+        case IC_DOT: dl->AddCircleFilled(c, r * 0.45f, col); break;
+        case IC_HELP: {   // 동그라미 안 물음표
+            dl->AddCircle(c, r, col, 0, th);
+            dl->PathArcTo(ImVec2(c.x, c.y - r * 0.22f), r * 0.3f, 3.14159f * 1.05f, 3.14159f * 2.35f, 10);
+            dl->PathLineTo(ImVec2(c.x, c.y + r * 0.22f));
+            dl->PathStroke(col, 0, th);
+            dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.5f), th * 0.75f, col);
+            break;
+        }
+        case IC_EDIT: {   // 연필 (왼쪽 아래 끝 → 오른쪽 위)
+            const ImVec2 d(0.7071f, -0.7071f), n(0.7071f * r * 0.2f, 0.7071f * r * 0.2f);
+            const ImVec2 tip(c.x - r * 0.58f, c.y + r * 0.58f), end(c.x + r * 0.5f, c.y - r * 0.5f);
+            const ImVec2 tb(tip.x + d.x * r * 0.34f, tip.y + d.y * r * 0.34f);
+            ImVec2 pts[5] = {tip, ImVec2(tb.x + n.x, tb.y + n.y), ImVec2(end.x + n.x, end.y + n.y), ImVec2(end.x - n.x, end.y - n.y), ImVec2(tb.x - n.x, tb.y - n.y)};
+            dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, th);
+            const ImVec2 eb(end.x - d.x * r * 0.26f, end.y - d.y * r * 0.26f);
+            dl->AddLine(ImVec2(eb.x + n.x, eb.y + n.y), ImVec2(eb.x - n.x, eb.y - n.y), col, th);
+            dl->AddLine(ImVec2(tb.x + n.x, tb.y + n.y), ImVec2(tb.x - n.x, tb.y - n.y), col, th);
+            break;
+        }
+        case IC_BARPREV: case IC_BARNEXT: {   // 두 겹 삼각형 (한 소절 뒤로 / 앞으로)
+            const float s = ic == IC_BARNEXT ? 1.0f : -1.0f;
+            for (int k = 0; k < 2; ++k) {
+                const float x0 = c.x + s * (-r * 0.62f + k * r * 0.58f);
+                dl->AddTriangleFilled(ImVec2(x0, c.y - r * 0.48f), ImVec2(x0, c.y + r * 0.48f), ImVec2(x0 + s * r * 0.6f, c.y), col);
+            }
+            break;
+        }
+        case IC_UNDO: case IC_REDO: {   // 둥근 화살표
+            const float sgn = ic == IC_UNDO ? 1.0f : -1.0f;
+            const ImVec2 o(c.x + sgn * r * 0.1f, c.y + r * 0.1f);
+            if (ic == IC_UNDO) dl->PathArcTo(o, r * 0.55f, -IM_PI * 0.5f, IM_PI * 0.55f, 16);
+            else dl->PathArcTo(o, r * 0.55f, IM_PI * 1.5f, IM_PI * 0.45f, 16);
+            dl->PathStroke(col, 0, th);
+            const ImVec2 tip(o.x, o.y - r * 0.55f);
+            dl->AddLine(tip, ImVec2(tip.x + sgn * r * 0.32f, tip.y - r * 0.28f), col, th);
+            dl->AddLine(tip, ImVec2(tip.x + sgn * r * 0.32f, tip.y + r * 0.28f), col, th);
+            break;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 기본 위젯
+bool IconButton(const char* id, Icon ic, float size, bool filled = false, const char* tip = nullptr) {
+    ImGui::PushID(id);
+    const ImVec2 p = ImGui::GetCursorScreenPos(); const float s = px(size);
+    const bool pressed = ImGui::InvisibleButton("##ib", ImVec2(s, s));
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c(p.x + s / 2, p.y + s / 2);
+    const float al = ImGui::GetStyle().Alpha;   // 비활성(BeginDisabled)이면 흐리게
+    if (filled) dl->AddCircleFilled(c, s / 2, alpha(act ? C_DIM : (hov ? C_HOVSTRONG : C_WHITE), al));
+    else if (hov || act) dl->AddCircleFilled(c, s / 2, alpha(act ? C_FAINT : C_CARD2, al));
+    DrawIcon(dl, ic, c, s * 0.32f, alpha(filled ? C_BLACK : (hov ? C_WHITE : C_TEXT), al));
+    if (tip && hov) ImGui::SetTooltip("%s", tip);
+    ImGui::PopID();
+    return pressed;
+}
+
+bool Button(const char* label, bool primary = false, float w = 0, float h = 34) {
+    const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+    const ImVec2 sz(w > 0 ? px(w) : ts.x + px(28), px(h));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(label, sz);
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float r = sz.y / 2;
+    const float al = ImGui::GetStyle().Alpha;   // 비활성(BeginDisabled)이면 흐리게
+    if (primary) dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), alpha(act ? C_DIM : (hov ? C_HOVSTRONG : C_WHITE), al), r);
+    else {
+        dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), act ? alpha(C_FAINT, al) : (hov ? alpha(C_CARD2, al) : alpha(C_CARD2, 0.0f)), r);
+        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), alpha(hov ? C_FAINT : C_LINE, al), r, 0, px(1));
+    }
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    dl->AddText(ImVec2(p.x + (sz.x - ts.x) / 2, p.y + (sz.y - ts.y) / 2), alpha(primary ? C_BLACK : C_TEXT, al), label, end);
+    return pressed;
+}
+
+bool Toggle(const char* id, bool* v) {
+    ImGui::PushID(id);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 sz(px(36), px(20));
+    bool changed = false;
+    if (ImGui::InvisibleButton("##t", sz)) { *v = !*v; changed = true; }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float t = ImGui::GetStateStorage()->GetFloat(ImGui::GetID("anim"), *v ? 1.0f : 0.0f);
+    const float nt = t + ((*v ? 1.0f : 0.0f) - t) * std::min(1.0f, ImGui::GetIO().DeltaTime * 14.0f);
+    ImGui::GetStateStorage()->SetFloat(ImGui::GetID("anim"), nt);
+    const float al = ImGui::GetStyle().Alpha;   // 비활성이면 흐리게
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), alpha(*v ? C_WHITE : C_CARD2, al), sz.y / 2);
+    if (!*v) dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), alpha(C_LINE, al), sz.y / 2, 0, px(1));
+    const float kx = p.x + sz.y / 2 + nt * (sz.x - sz.y);
+    dl->AddCircleFilled(ImVec2(kx, p.y + sz.y / 2), sz.y / 2 - px(3), alpha(*v ? C_BLACK : C_DIM, al));
+    ImGui::PopID();
+    return changed;
+}
+bool Toggle(const char* id, AB& a) { bool v = a.load(); if (Toggle(id, &v)) { a = v; return true; } return false; }
+
+bool ToggleRow(const char* label, AB& a, const char* id = nullptr) {
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImVec2 start = ImGui::GetCursorPos();
+    ImGui::AlignTextToFramePadding();
+    TextCol(C_TEXT, "%s", label);
+    ImGui::SetCursorPos(ImVec2(start.x + w - px(36), start.y + px(1)));
+    const bool r = Toggle(id ? id : label, a);
+    ImGui::SetCursorPos(ImVec2(start.x, start.y + px(30) - ImGui::GetStyle().ItemSpacing.y));
+    ImGui::Dummy(ImVec2(0, 0));
+    return r;
+}
+
+// 세그먼트 컨트롤
+int Segmented(const char* id, int cur, const char* const* labels, int n, float width = 0, float h = 32) {
+    ImGui::PushID(id);
+    const float w = width > 0 ? px(width) : ImGui::GetContentRegionAvail().x;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float H = px(h);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + H), C_CARD2, H / 2);
+    const float sw = w / n;
+    int res = -1;
+    for (int i = 0; i < n; ++i) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + sw * i, p.y));
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##s", ImVec2(sw, H))) res = i;
+        const bool hov = ImGui::IsItemHovered();
+        ImGui::PopID();
+        const ImVec2 a(p.x + sw * i + px(3), p.y + px(3)), b(p.x + sw * (i + 1) - px(3), p.y + H - px(3));
+        if (i == cur) dl->AddRectFilled(a, b, C_WHITE, (H - px(6)) / 2);
+        else if (hov) dl->AddRectFilled(a, b, C_FAINT, (H - px(6)) / 2);
+        const ImVec2 ts = ImGui::CalcTextSize(labels[i]);
+        dl->AddText(ImVec2(p.x + sw * i + (sw - ts.x) / 2, p.y + (H - ts.y) / 2), i == cur ? C_BLACK : C_TEXT, labels[i]);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + H + px(10)));
+    ImGui::Dummy(ImVec2(0, 0));
+    ImGui::PopID();
+    return res;
+}
+void Segmented(const char* id, AI& a, const char* const* labels, int n, float width = 0) {
+    const int r = Segmented(id, a.load(), labels, n, width); if (r >= 0) a = r;
+}
+
+// 노브: 세로 드래그(Shift = 미세), 더블클릭 = 기본값, 휠 = 조금씩
+bool Knob(const char* label, float* v, float mn, float mx, float def, const char* fmt, bool logScale = false, float dispMul = 1.0f, float size = 54) {
+    ImGui::PushID(label);
+    const float D = px(size), W = px(std::max(size + 22.0f, 78.0f));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##k", ImVec2(W, D + px(40)));
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    auto toN = [&](float x) { return logScale ? std::log(x / mn) / std::log(mx / mn) : (x - mn) / (mx - mn); };
+    auto fromN = [&](float n) { n = std::clamp(n, 0.0f, 1.0f); return logScale ? mn * std::pow(mx / mn, n) : mn + n * (mx - mn); };
+    float n = std::clamp(toN(*v), 0.0f, 1.0f);
+    bool changed = false;
+    if (act && ImGui::IsMouseDragging(0, 0.0f)) {
+        const float dy = -ImGui::GetIO().MouseDelta.y;
+        n = std::clamp(n + dy / px(ImGui::GetIO().KeyShift ? 900.0f : 220.0f), 0.0f, 1.0f);
+        *v = fromN(n); changed = true;
+    }
+    if (hov && ImGui::IsMouseDoubleClicked(0)) { *v = def; n = toN(def); changed = true; }
+    if (hov && ImGui::GetIO().MouseWheel != 0) { n = std::clamp(n + ImGui::GetIO().MouseWheel * 0.02f, 0.0f, 1.0f); *v = fromN(n); changed = true; }
+    if (hov || act) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c(p.x + W / 2, p.y + D / 2 + px(2));
+    const float r = D / 2 - px(3), a0 = IM_PI * 0.75f, a1 = IM_PI * 2.25f;
+    dl->AddCircleFilled(c, r - px(5), hov || act ? C_CARD2 : C_CARDHOV, 48);
+    dl->PathArcTo(c, r, a0, a1, 48); dl->PathStroke(C_LINE, 0, px(3.5f));
+    if (n > 0.002f) { dl->PathArcTo(c, r, a0, a0 + (a1 - a0) * n, 48); dl->PathStroke(C_WHITE, 0, px(3.5f)); }
+    const float an = a0 + (a1 - a0) * n;
+    dl->AddLine(ImVec2(c.x + std::cos(an) * (r - px(14)), c.y + std::sin(an) * (r - px(14))),
+                ImVec2(c.x + std::cos(an) * (r - px(7)), c.y + std::sin(an) * (r - px(7))), C_WHITE, px(2.2f));
+    char buf[48]; snprintf(buf, sizeof buf, fmt, *v * dispMul);
+    {
+        FontScope f(F, 13.0f);
+        const ImVec2 ts = ImGui::CalcTextSize(buf);
+        dl->AddText(ImVec2(c.x - ts.x / 2, p.y + D + px(4)), act ? C_WHITE : C_TEXT, buf);
+    }
+    {
+        FontScope f(F, 12.0f);
+        const char* end = ImGui::FindRenderedTextEnd(label);
+        const ImVec2 ts = ImGui::CalcTextSize(label, end);
+        dl->AddText(ImVec2(c.x - ts.x / 2, p.y + D + px(21)), C_DIM, label, end);
+    }
+    ImGui::PopID();
+    return changed;
+}
+bool Knob(const char* label, AF& a, float mn, float mx, float def, const char* fmt, bool logScale = false, float dispMul = 1.0f) {
+    float v = a.load(); if (Knob(label, &v, mn, mx, def, fmt, logScale, dispMul)) { a = v; return true; } return false;
+}
+void KnobGap() { ImGui::SameLine(0, px(6)); }
+
+// 가로 미터 (dB 스케일 -60..0)
+void HMeter(float peak, float w, float h = 4) {
+    const ImVec2 p = ImGui::GetCursorScreenPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float db = linToDb(peak), n = std::clamp((db + 60) / 60, 0.0f, 1.0f);
+    dl->AddRectFilled(p, ImVec2(p.x + px(w), p.y + px(h)), C_LINE, px(h) / 2);
+    if (n > 0) dl->AddRectFilled(p, ImVec2(p.x + px(w) * n, p.y + px(h)), db > -1 ? C_WHITE : C_TEXT, px(h) / 2);
+    ImGui::Dummy(ImVec2(px(w), px(h)));
+}
+// 감소량 미터 (0..maxDb dB, 오른쪽에서 왼쪽)
+void GrMeter(const char* label, float db, float maxDb) {
+    const float w = ImGui::GetContentRegionAvail().x;
+    Label(label); ImGui::SameLine(); FontScope f(F, 12.5f);
+    const float vw = ImGui::CalcTextSize("-00.0 dB").x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, w - ImGui::CalcTextSize(label).x - vw - px(8)));
+    TextCol(C_TEXT, "-%.1f dB", db);
+    const ImVec2 p = ImGui::GetCursorScreenPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + px(4)), C_LINE, px(2));
+    const float n = std::clamp(db / maxDb, 0.0f, 1.0f);
+    if (n > 0) dl->AddRectFilled(ImVec2(p.x + w * (1 - n), p.y), ImVec2(p.x + w, p.y + px(4)), C_WHITE, px(2));
+    ImGui::Dummy(ImVec2(w, px(10)));
+}
+
+// 카드
+bool BeginCard(const char* title, float w, float h, AB* enable = nullptr, const char* sub = nullptr) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(C_CARD));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(14));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(18), px(16)));
+    ImGui::BeginChild(title, ImVec2(w, h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (title[0] == '#' && title[1] == '#') return true;  // 제목 없는 카드
+    const float cw = ImGui::GetContentRegionAvail().x;
+    const ImVec2 start = ImGui::GetCursorPos();
+    { FontScope f(FB, 15.5f); TextCol(enable && !enable->load() ? C_DIM : C_TEXT, "%s", title); }
+    if (sub) { ImGui::SameLine(0, px(8)); FontScope f(F, 12.5f); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(2.5f)); TextCol(C_FAINT, "%s", sub); }
+    if (enable) { ImGui::SetCursorPos(ImVec2(start.x + cw - px(36), start.y)); Toggle(title, *enable); }
+    ImGui::SetCursorPos(ImVec2(start.x, start.y + px(34)));
+    return true;
+}
+void EndCard() { ImGui::EndChild(); ImGui::PopStyleVar(2); ImGui::PopStyleColor(); }
+
+// 세 칸 이하 열 레이아웃 도우미
+struct Cols {
+    float gap, w; int n; int i = 0;
+    Cols(int n_, float gapPx = 16) : gap(px(gapPx)), n(n_) { w = (ImGui::GetContentRegionAvail().x - gap * (n - 1)) / n; }
+    float width(int span = 1) const { return w * span + gap * (span - 1); }
+    void next(int span = 1) { i += span; if (i % n != 0) ImGui::SameLine(0, gap); else ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y)); }
+};
+
+// 스테퍼 (− 값 +)
+bool Stepper(const char* id, int* v, int mn, int mx, const char* fmt, float valueW = 74) {
+    ImGui::PushID(id);
+    bool ch = false;
+    if (IconButton("m", IC_MINUS, 32)) { *v = std::max(mn, *v - 1); ch = true; }
+    ImGui::SameLine(0, px(4));
+    char buf[32]; snprintf(buf, sizeof buf, fmt, *v);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    {
+        FontScope f(FB, 20.0f);
+        const ImVec2 ts = ImGui::CalcTextSize(buf);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + (px(valueW) - ts.x) / 2, p.y + (px(32) - ts.y) / 2), C_WHITE, buf);
+    }
+    ImGui::InvisibleButton("##v", ImVec2(px(valueW), px(32)));
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) { *v = 0; ch = true; }
+    ImGui::SameLine(0, px(4));
+    if (IconButton("p", IC_PLUS, 32)) { *v = std::min(mx, *v + 1); ch = true; }
+    ImGui::PopID();
+    return ch;
+}
+
+void Separator() {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + px(4)), ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + px(4)), C_LINE, px(1));
+    ImGui::Dummy(ImVec2(0, px(10)));
+}
+
+std::string fmtTime(double s) {
+    if (s < 0) s = 0; const int t = (int)s; char b[16]; snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60); return b;
+}
+std::string noteLabel(float midi) {
+    const int n = (int)std::lround(midi); char b[16]; snprintf(b, sizeof b, "%s%d", noteName(n), n / 12 - 1); return b;
+}
+
+// 콤보 (문자열 목록)
+bool Combo(const char* id, int* sel, const std::vector<std::string>& items, float w) {
+    ImGui::SetNextItemWidth(w);
+    const char* prev = (*sel >= 0 && *sel < (int)items.size()) ? items[*sel].c_str() : "-";
+    bool ch = false;
+    if (ImGui::BeginCombo(id, prev)) {
+        for (int i = 0; i < (int)items.size(); ++i) {
+            const bool s = i == *sel;
+            if (ImGui::Selectable(items[i].c_str(), s)) { *sel = i; ch = true; }
+            if (s) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    return ch;
+}
+}  // namespace ui
+
+using namespace ui;
+
+// ====================================================================== 음정 그래프
+static void PitchGraph(ImVec2 size, bool showLabels) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 q(p.x + size.x, p.y + size.y);
+    dl->AddRectFilled(p, q, C_SCREEN, px(12));
+    ImGui::Dummy(size);
+    const double span = 8.0, now = std::max(g.pitchNow, g.pitch.empty() ? 0.0 : g.pitch.back().t);   // 막 들어온 점이 현재선 오른쪽으로 삐져나가지 않게
+    // 세로 중심: 최근 4초 평균 음정
+    static float center = 62;
+    float acc = 0; int cnt = 0;
+    for (auto it = g.pitch.rbegin(); it != g.pitch.rend() && now - it->t < 4.0; ++it) if (it->inMidi > 0) { acc += it->inMidi; ++cnt; }
+    if (cnt > 10) center += (acc / cnt - center) * 0.05f;
+    const float range = size.y > px(260) ? 26.0f : 18.0f;
+    const float lo = center - range / 2;
+    auto yOf = [&](float m) { return q.y - px(8) - (m - lo) / range * (size.y - px(16)); };
+    const float labelW = showLabels ? px(42) : 0.0f;
+    const float x0 = p.x + labelW, x1 = q.x - px(54);
+    dl->PushClipRect(p, q, true);
+    for (int m = (int)std::floor(lo); m <= (int)std::ceil(lo + range); ++m) {
+        const float y = yOf((float)m);
+        const bool inScale = g.songScale.contains(m);
+        const bool isC = ((m % 12) + 12) % 12 == 0;
+        if (inScale) dl->AddRectFilled(ImVec2(x0, y - (size.y - px(16)) / range * 0.5f), ImVec2(x1, y + (size.y - px(16)) / range * 0.5f), alpha2(C_GRID, isC ? 9 : 5));
+        dl->AddLine(ImVec2(x0, y), ImVec2(x1, y), inScale ? alpha2(C_GRID, isC ? 34 : 18) : IM_COL32(255, 255, 255, 6), px(1));
+        const float rowPx = (size.y - px(16)) / range;
+        if (showLabels && (isC || (inScale && rowPx > px(11)))) {
+            FontScope f(F, 11.0f);
+            dl->AddText(ImVec2(p.x + px(10), y - px(7)), isC ? C_DIM : C_FAINT, noteLabel((float)m).c_str());
+        }
+    }
+    // 곡선
+    auto plot = [&](bool corrected, ImU32 col, float th) {
+        ImVec2 prev; bool has = false; double pt = 0; float pm = 0;
+        for (auto& pp : g.pitch) {
+            if (now - pp.t > span || pp.t > now) continue;
+            const float m = corrected ? pp.outMidi : pp.inMidi;
+            if (m <= 0) { has = false; continue; }
+            const ImVec2 v(x1 - (float)((now - pp.t) / span) * (x1 - x0), yOf(m));
+            // 끊긴 곳·옥타브 튐(큰 도약)은 잇지 않음 — 세로로 길게 그어지는 선 방지
+            if (has && pp.t - pt < 0.05 && std::fabs(m - pm) < 3.0f) dl->AddLine(prev, v, col, th);
+            prev = v; has = true; pt = pp.t; pm = m;
+        }
+    };
+    dl->PushClipRect(ImVec2(x0, p.y), ImVec2(x1 + px(1), q.y), true);   // 곡선은 그래프 칸(현재선까지) 안에서만
+    if (g.p.autotuneOn.load()) plot(true, alpha2(C_GRID, 90), px(1.5f));
+    plot(false, C_WHITE, px(2.6f));
+    dl->PopClipRect();
+    // 현재 위치
+    const float cur = g.voice ? g.voice->meters.lastMidi.load() : 0.0f;
+    dl->AddLine(ImVec2(x1, p.y + px(8)), ImVec2(x1, q.y - px(8)), C_LINE, px(1));
+    if (cur > 0) {
+        const float y = yOf(cur);
+        dl->AddCircleFilled(ImVec2(x1, y), px(5), C_WHITE);
+        const int n = (int)std::lround(cur); const int cents = (int)std::lround((cur - n) * 100);
+        FontScope f(FB, 13.0f);
+        char b[32]; snprintf(b, sizeof b, "%s", noteLabel(cur).c_str());
+        dl->AddText(ImVec2(x1 + px(10), y - px(16)), C_WHITE, b);
+        FontScope f2(F, 11.0f);
+        snprintf(b, sizeof b, "%+d¢", cents);
+        dl->AddText(ImVec2(x1 + px(10), y + px(1)), C_DIM, b);
+    }
+    dl->PopClipRect();
+}
+
+
+// ====================================================================== 가사 표시 (TJ / KY / 모던)
+namespace {
+struct LyPalette { ImU32 fillA, lineA, fillB, lineB; bool outline; };
+LyPalette stylePalette(int style) {
+    switch (style) {
+        case 0: return {IM_COL32(255, 255, 255, 255), IM_COL32(18, 30, 92, 255), IM_COL32(30, 150, 255, 255), IM_COL32(255, 255, 255, 255), true};   // TJ 스타일
+        case 1: return {IM_COL32(255, 255, 255, 255), IM_COL32(10, 10, 10, 255), IM_COL32(255, 156, 0, 255), IM_COL32(70, 20, 0, 255), true};       // KY 스타일
+        default: return {IM_COL32(128, 128, 134, 255), 0, IM_COL32(255, 255, 255, 255), 0, false};                                                    // 모던
+    }
+}
+LyPalette currentPalette() {
+    LyPalette p = stylePalette(g.lyrics.style);
+    if (g.lyrics.customColors && g.lyrics.style != 2) { p.fillA = g.lyrics.colors[0]; p.lineA = g.lyrics.colors[1]; p.fillB = g.lyrics.colors[2]; p.lineB = g.lyrics.colors[3]; }
+    return p;
+}
+int cpCount(const std::string& s) { int n = 0; size_t i = 0; while (i < s.size()) { u8next(s, i); ++n; } return n; }
+// 줄에서 실제로 그릴 텍스트 (단어를 이은 것 = 와이프 측정과 같은 기준)
+std::string lineDisplay(const LyLine& l) {
+    if (l.words.empty()) return l.text;
+    std::string s; for (auto& w : l.words) s += w.text;
+    size_t a = 0; while (a < s.size() && s[a] == ' ') ++a;
+    return s.substr(a);
+}
+// 시간 t까지 부른 글자 수 (코드포인트, 소수)
+float sungChars(const LyLine& l, double t) {
+    int k; float fr; wipeState(l, t, k, fr);
+    if (k < 0) return 0.0f;
+    float n = 0; bool lead = true;
+    for (int i = 0; i <= k && i < (int)l.words.size(); ++i) {
+        std::string w = l.words[i].text;
+        if (lead) { size_t a = 0; while (a < w.size() && w[a] == ' ') ++a; w = w.substr(a); if (!w.empty()) lead = false; }
+        n += (i < k ? 1.0f : fr) * (float)cpCount(w);
+    }
+    return n;
+}
+// from 번째 꼭짓점부터 지금까지 그린 것을 a 만큼 흐리게 (가사 페이드 인·아웃)
+void fadeVtx(ImDrawList* dl, int from, float a) {
+    if (a >= 0.999f) return;
+    a = std::clamp(a, 0.0f, 1.0f);
+    for (int i = from; i < dl->VtxBuffer.Size; ++i) {
+        ImU32& c = dl->VtxBuffer[i].col;
+        const ImU32 al = (ImU32)(((c >> IM_COL32_A_SHIFT) & 0xFF) * a + 0.5f);
+        c = (c & ~IM_COL32_A_MASK) | (al << IM_COL32_A_SHIFT);
+    }
+}
+static float smooth01(float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3 - 2 * x); }
+void outlinedText(ImDrawList* dl, ImFont* f, float sz, ImVec2 p, const char* txt, ImU32 fill, ImU32 line, float th, float alpha) {
+    auto A = [&](ImU32 c) { return alpha >= 1 ? c : ((c & 0x00FFFFFF) | ((ImU32)(((c >> 24) & 0xFF) * alpha) << 24)); };
+    if (th > 0 && (line >> 24)) {
+        for (int k = 0; k < 12; ++k) {
+            const float an = k * IM_PI / 6;
+            dl->AddText(f, sz, ImVec2(p.x + std::cos(an) * th, p.y + std::sin(an) * th), A(line), txt);
+        }
+    }
+    dl->AddText(f, sz, p, A(fill), txt);
+}
+struct LineLayout { float width = 0, height = 0, rubyH = 0, size = 0; };
+// 노래방 한 줄 (일본어면 3단): 한자 위 후리가나 / 원문 / 아래 가운데 한글 독음(문절마다 띄어쓰기)
+//  align 0 왼쪽 / 0.5 가운데 / 1 오른쪽 (원문 기준). 와이프: 원문·후리가나는 같은 x 로, 한글 독음은 문절 단위로 원문과 맞춰 진행
+LineLayout DrawKaraokeLine(ImDrawList* dl, const LyLine& l, double t, float ax, float y, float align, float size, float maxW,
+                           const LyPalette& pal, bool sungAll, float alpha, bool measureOnly = false) {
+    LineLayout lo;
+    std::vector<RubySeg> segs;
+    const bool useRuby = g.lyrics.rubyOn && !l.ruby.empty();
+    if (!l.ruby.empty()) segs = l.ruby; else segs.push_back({lineDisplay(l), ""});
+    ImFont* mf = (l.japanese && FJ) ? FJ : FB;
+    ImFont* kf = FJ ? FJ : FB;   // 후리가나(히라가나)
+    std::string mainTxt; for (auto& sg : segs) mainTxt += sg.text;
+    const bool furiOn = g.lyrics.furiOn && !l.furi.empty();
+    // 한글 독음 한 줄: 문절마다 시작 위치(바이트)
+    std::string rubyTxt; std::vector<int> rStart(segs.size(), -1), rEnd(segs.size(), -1);
+    if (useRuby)
+        for (size_t i = 0; i < segs.size(); ++i) {
+            if (segs[i].ruby.empty()) continue;
+            if (!rubyTxt.empty() && !segs[i].glue) rubyTxt += ' ';
+            rStart[i] = (int)rubyTxt.size(); rubyTxt += segs[i].ruby; rEnd[i] = (int)rubyTxt.size();
+        }
+    const bool anyRuby = !rubyTxt.empty();
+    const float rubyK = 0.5f, furiK = 0.42f;
+    float sz = size, Wm = 0, Wr = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        Wm = mf->CalcTextSizeA(sz, FLT_MAX, 0, mainTxt.c_str()).x;
+        Wr = anyRuby ? FB->CalcTextSizeA(sz * rubyK, FLT_MAX, 0, rubyTxt.c_str()).x : 0.0f;
+        const float W = std::max(Wm, Wr);
+        if (W <= maxW || pass == 1) break;
+        sz *= maxW / W;
+    }
+    const float rs = sz * rubyK, fs = sz * furiK;
+    const float furiH = furiOn ? fs * 1.12f : 0.0f;
+    const float korH = anyRuby ? rs * 1.3f : 0.0f;
+    lo.size = sz; lo.width = std::max(Wm, Wr);
+    lo.rubyH = furiH;
+    lo.height = furiH + sz * 1.18f + korH;
+    if (measureOnly) return lo;
+    const float x0 = ax - Wm * align, ty = y + furiH;
+    const float ry = ty + sz * 1.16f;                        // 한글 독음 줄 (원문 바로 아래)
+    const float rx0 = x0 + (Wm - Wr) * 0.5f;                 // 원문 가운데에 맞춤
+    const float th = pal.outline ? std::max(1.5f, sz * 0.055f) : 0.0f, rth = pal.outline ? std::max(1.0f, rs * 0.06f) : 0.0f;
+    const float fth = pal.outline ? std::max(1.0f, fs * 0.07f) : 0.0f;
+    // 조각별 원문 x 위치
+    std::vector<float> mx(segs.size() + 1, 0.0f);
+    { std::string acc; for (size_t i = 0; i < segs.size(); ++i) { mx[i] = mf->CalcTextSizeA(sz, FLT_MAX, 0, acc.c_str()).x; acc += segs[i].text; } mx[segs.size()] = Wm; }
+    auto rubyX = [&](int byte) { return FB->CalcTextSizeA(rs, FLT_MAX, 0, rubyTxt.c_str(), rubyTxt.c_str() + byte).x; };
+    // 와이프 위치: 원문(wx), 한글 독음(rwx)
+    float wx = x0, rwx = rx0;
+    if (sungAll) { wx = x0 + Wm + 4; rwx = rx0 + Wr + 4; }
+    else {
+        float rem = sungChars(l, t);
+        bool done = true;
+        for (size_t i = 0; i < segs.size(); ++i) {
+            const float n = (float)std::max(1, cpCount(segs[i].text));
+            if (rem >= n) {
+                rem -= n; wx = x0 + mx[i + 1];
+                if (rEnd[i] >= 0) rwx = rx0 + rubyX(rEnd[i]);
+                continue;
+            }
+            const float fr = rem / n;
+            const std::string& tx = segs[i].text;
+            int want = (int)std::floor(rem), cp = 0; size_t bi = 0;
+            while (bi < tx.size() && cp < want) { u8next(tx, bi); ++cp; }
+            size_t bj = bi; if (bj < tx.size()) u8next(tx, bj);
+            const float pre = mf->CalcTextSizeA(sz, FLT_MAX, 0, tx.c_str(), tx.c_str() + bi).x;
+            const float one = mf->CalcTextSizeA(sz, FLT_MAX, 0, tx.c_str() + bi, tx.c_str() + bj).x;
+            wx = x0 + mx[i] + pre + one * (rem - want);
+            if (rStart[i] >= 0) { const float a0 = rubyX(rStart[i]), a1 = rubyX(rEnd[i]); rwx = rx0 + a0 + (a1 - a0) * fr; }
+            if (fr <= 0.0001f) { wx = x0 + mx[i]; }
+            done = false;
+            break;
+        }
+        if (done && rem > 0) { wx = x0 + Wm + 4; rwx = rx0 + Wr + 4; }
+    }
+    // 후리가나 위치 (한자 범위 가운데, 범위보다 많이 넓으면 조금 줄임)
+    struct FuriPos { float x, size; const std::string* kana; };
+    std::vector<FuriPos> fp;
+    if (furiOn)
+        for (const Furi& f : l.furi) {
+            if (f.start + f.len > mainTxt.size()) continue;
+            const float sx = mf->CalcTextSizeA(sz, FLT_MAX, 0, mainTxt.c_str(), mainTxt.c_str() + f.start).x;
+            const float sw = mf->CalcTextSizeA(sz, FLT_MAX, 0, mainTxt.c_str() + f.start, mainTxt.c_str() + f.start + f.len).x;
+            float s2 = fs; float kw = kf->CalcTextSizeA(s2, FLT_MAX, 0, f.kana.c_str()).x;
+            const float room = sw * 1.15f + fs * 0.4f;
+            if (kw > room) { s2 *= std::max(0.68f, room / kw); kw = kf->CalcTextSizeA(s2, FLT_MAX, 0, f.kana.c_str()).x; }
+            fp.push_back({x0 + sx + (sw - kw) / 2, s2, &f.kana});
+        }
+    auto drawMain = [&](ImU32 fill, ImU32 line) { outlinedText(dl, mf, sz, ImVec2(x0, ty), mainTxt.c_str(), fill, line, th, alpha); };
+    auto drawFuri = [&](ImU32 fill, ImU32 line) { for (auto& p : fp) outlinedText(dl, kf, p.size, ImVec2(p.x, y + (furiH - p.size * 1.1f) + fs * 0.05f), p.kana->c_str(), fill, line, fth, alpha); };
+    auto drawRuby = [&](ImU32 fill, ImU32 line) { outlinedText(dl, FB, rs, ImVec2(rx0, ry), rubyTxt.c_str(), fill, line, rth, alpha); };
+    // 원문 + 후리가나 (같은 와이프 위치)
+    if (wx < x0 + Wm + 2) { drawMain(pal.fillA, pal.lineA); drawFuri(pal.fillA, pal.lineA); }
+    if (wx > x0 + 0.5f) {
+        dl->PushClipRect(ImVec2(x0 - th * 3 - sz, y - fth * 3), ImVec2(wx, ty + sz * 1.3f + th * 3), true);
+        drawMain(pal.fillB, pal.lineB);
+        drawFuri(pal.fillB, pal.lineB);
+        dl->PopClipRect();
+    }
+    // 한글 독음 줄 (아래, 가운데)
+    if (anyRuby) {
+        if (rwx < rx0 + Wr + 2) drawRuby(pal.fillA, pal.lineA);
+        if (rwx > rx0 + 0.5f) {
+            dl->PushClipRect(ImVec2(rx0 - rth * 3, ry - rth * 3), ImVec2(rwx, ry + rs * 1.6f + rth * 3), true);
+            drawRuby(pal.fillB, pal.lineB);
+            dl->PopClipRect();
+        }
+    }
+    return lo;
+}
+}  // namespace
+
+// 노래방 가사. overlay=true 면 영상 위, tj=true 면 노래방 모드 전체 화면의 아래쪽 (배경·제목은 노래방 모드 화면이 그림)
+// 지금 곡에 사용자가 고친 곡 정보가 있으면 (제목, 가수)
+static bool curUserMeta(std::string& title, std::string& artist) {
+    std::lock_guard<std::mutex> lk(g.qmx);
+    for (auto& q : g.queue) if (q.id == g.song.queueId && q.hasUserMeta()) { title = q.userTitle; artist = q.userArtist; return true; }
+    return false;
+}
+// 곡 정보 고치기 창
+namespace metaed {
+static int id = -1; static bool wantOpen = false, wantClose = false, refind = false, searchOpen = false;
+static int tsSrc = 0;
+static char title[256], artist[256], tq[256];
+static std::string orig, autoTitle, autoArtist;
+static void fill(int queueId);
+static void openFor(int queueId) {
+    fill(queueId);
+    if (id == queueId) { searchOpen = false; tq[0] = 0; act::thumbSearchClose(); act::metaThumbLoad(queueId); }
+}
+static void fill(int queueId) {
+    std::lock_guard<std::mutex> lk(g.qmx);
+    for (auto& q : g.queue) if (q.id == queueId) {
+        id = queueId; wantOpen = true; refind = false;
+        orig = q.title.empty() ? q.source : q.title;
+        autoTitle = !q.metaTrack.empty() ? q.metaTrack : cleanTitle(orig, true);
+        autoArtist = q.metaArtist;
+        if (autoArtist.empty() && !q.uploader.empty()) { autoArtist = q.uploader; const size_t p = autoArtist.find(" - Topic"); if (p != std::string::npos) autoArtist.erase(p); }
+        // 자동 정보가 없으면 '가수 - 제목' 꼴의 이름에서 나눠 봄
+        if (q.metaTrack.empty() && q.metaArtist.empty()) {
+            const std::string c = cleanTitle(orig, true);
+            const size_t d = c.find(" - ");
+            if (d != std::string::npos) { autoArtist = c.substr(0, d); autoTitle = c.substr(d + 3); }
+        }
+        snprintf(title, sizeof title, "%s", (q.hasUserMeta() ? q.userTitle : autoTitle).c_str());
+        snprintf(artist, sizeof artist, "%s", (q.hasUserMeta() ? q.userArtist : autoArtist).c_str());
+        return;
+    }
+}
+}  // namespace metaed
+
+// 노래방 모드에서 실시간 채점을 껐을 때 가사 크기 배율 (채점 줄·음정 레인이 비운 자리를 씀)
+float gTjBigLift = 0.10f;   // ×1.5일 때 가사를 위로 올리는 정도 (화면 높이 비율), 배율에 비례
+static float gTjLyricsTop = 0;   // 노래방 모드: 위 가사 줄 칸의 위끝 (간주 표시를 그 위에 둠)
+static void DrawLyrics(ImVec2 a, ImVec2 b, bool overlay, bool tj = false) {
+    const float tjK = (tj && !g.tj.liveScore) ? std::clamp(g.tj.bigLyrics, 1.0f, 1.5f) : 1.0f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float W = b.x - a.x, H = b.y - a.y, cx = (a.x + b.x) / 2;
+    auto Ld = g.lyrics.data;
+    const int style = tj ? 0 : g.lyrics.style;
+    LyPalette pal = currentPalette();
+    if (tj && !g.lyrics.customColors) pal = stylePalette(0);
+    if (tj) overlay = true;
+    // 노래방 모드: 가사 영역 위쪽으로 넘쳐도(일본어 3단 줄 등) 잘리지 않게 화면 위끝까지 허용
+    dl->PushClipRect(tj ? ImVec2(a.x, 0) : a, b, true);
+    if (!overlay) {  // 배경
+        ImU32 t0 = IM_COL32(14, 14, 16, 255), t1 = t0;
+        if (style == 0) { t0 = IM_COL32(12, 20, 52, 255); t1 = IM_COL32(2, 4, 14, 255); }
+        else if (style == 1) { t0 = IM_COL32(26, 22, 30, 255); t1 = IM_COL32(4, 3, 6, 255); }
+        dl->AddRectFilledMultiColor(a, b, t0, t0, t1, t1);
+    }
+    if (!Ld || Ld->empty()) {
+        if (!overlay && !tj) {
+            FontScope f(F, 15.0f);
+            const char* t = g.lyrics.busy ? "가사 찾는 중…" : (g.song.loaded ? "가사 없음" : "");
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(ImVec2(cx - ts.x / 2, a.y + H * 0.42f), C_DIM, t);
+            if (!g.lyrics.busy && g.song.loaded) {
+                FontScope f2(F, 12.5f);
+                const char* t2 = "아래 '가사 검색'으로 직접 찾거나 .lrc 파일을 열 수 있어요";
+                const ImVec2 t2s = ImGui::CalcTextSize(t2);
+                dl->AddText(ImVec2(cx - t2s.x / 2, a.y + H * 0.42f + px(26)), C_FAINT, t2);
+            }
+        }
+        dl->PopClipRect();
+        return;
+    }
+    const double t = g.song.posSec - g.lyrics.offset;
+    if (!Ld->synced) {  // 싱크 없는 가사: 곡 진행에 맞춰 대략 스크롤
+        std::vector<std::string> ls; { std::string cur; for (char c : Ld->plain) { if (c == '\n') { ls.push_back(trim(cur)); cur.clear(); } else cur += c; } if (!cur.empty()) ls.push_back(trim(cur)); }
+        if (ls.empty()) { dl->PopClipRect(); return; }
+        if (overlay && !tj) dl->AddRectFilledMultiColor(ImVec2(a.x, b.y - H * 0.45f), b, 0, 0, IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
+        const double prog = g.song.lenSec > 0 ? std::clamp((g.song.posSec - 10) / std::max(1.0, g.song.lenSec - 25), 0.0, 1.0) : 0.0;
+        const float lh = tj ? H * 0.17f : px(30);
+        const float center = (float)(prog * (ls.size() - 1));
+        const float y0 = (overlay ? b.y - H * 0.25f : a.y + H * 0.45f) - center * lh;
+        for (size_t i = 0; i < ls.size(); ++i) {
+            const float y = y0 + i * lh;
+            if (y < a.y - lh || y > b.y) continue;
+            const float d = std::fabs((float)i - center);
+            const float al = std::clamp(1.0f - d * 0.22f, 0.12f, 1.0f);
+            ImFont* f = (hasKana(ls[i]) && FJ) ? FJ : (d < 0.5f ? FB : F);
+            const float sz = (tj ? H * 0.11f : (d < 0.5f ? 20.0f : 17.0f) * S) * (tj && d >= 0.5f ? 0.8f : 1.0f);
+            const ImVec2 ts = f->CalcTextSizeA(sz, FLT_MAX, 0, ls[i].c_str());
+            if (tj) outlinedText(dl, f, sz, ImVec2(cx - ts.x / 2, y), ls[i].c_str(), pal.fillA, pal.lineA, std::max(1.5f, sz * 0.05f), al);
+            else dl->AddText(f, sz, ImVec2(cx - ts.x / 2, y), IM_COL32(255, 255, 255, (int)(255 * al)), ls[i].c_str());
+        }
+        dl->PopClipRect();
+        return;
+    }
+    const auto& lines = Ld->lines;
+    // 글자 있는 줄만의 순번
+    std::vector<int> idx; for (int i = 0; i < (int)lines.size(); ++i) if (!lines[i].text.empty()) idx.push_back(i);
+    if (idx.empty()) { dl->PopClipRect(); return; }
+    int k = -1;  // 마지막으로 시작한 줄 순번
+    for (int j = 0; j < (int)idx.size(); ++j) if (lines[idx[j]].t <= t) k = j; else break;
+    const double beat = (g.song.analyzed && g.song.bpm > 50 && g.song.bpm < 220) ? 60.0 / (g.song.bpm * g.song.tempo) : 1.0;
+    auto gapBefore = [&](int j) { return j <= 0 ? 1e9 : lines[idx[j]].t - lines[idx[j - 1]].wipeEnd; };
+    const bool inGap = k >= 0 && t > lines[idx[k]].wipeEnd + 2.5 && k + 1 < (int)idx.size();
+    const bool finished = k == (int)idx.size() - 1 && t > lines[idx[k]].wipeEnd + 3.0;
+    // 인트로: 첫 줄 전에는 곡 제목
+    // 기본 모드 제목 → 가사: 제목이 첫 가사 2.9~2.5초 전에 사라지고, 2.5~2.0초 전에 가사가 서서히 나옴
+    const double untilFirst = lines[idx[0]].t - t;
+    const bool introOn = !tj && g.lyrics.introOn && k < 0 && lines[idx[0]].t + g.lyrics.offset > 5.0;   // 곡 시작 5초 안에 가사가 나오면 제목 없이 바로
+    const bool introShown = introOn && untilFirst > 2.5;
+    const float introA = introShown ? smooth01((float)((untilFirst - 2.5) / 0.4)) : 0.0f;
+    const float lyricsA = introOn ? smooth01((float)((2.5 - untilFirst) / 0.5)) : 1.0f;
+    if (introShown) {
+        std::string title = !Ld->trackName.empty() ? Ld->trackName : cleanTitle(g.song.title, true);
+        std::string artist = Ld->artistName;
+        { std::string ut, ua; if (curUserMeta(ut, ua)) { if (!ut.empty()) title = ut; artist = ua; } }
+        const float ts = std::clamp(H * 0.15f, px(26), px(72)) * g.lyrics.scale;
+        const LyPalette ip = style == 2 ? LyPalette{IM_COL32_WHITE, 0, IM_COL32_WHITE, 0, false} : LyPalette{pal.fillA, pal.lineA, pal.fillA, pal.lineA, true};
+        LyLine tl; tl.text = title; tl.japanese = hasKana(title) || hasJapaneseScript(title);
+        LyLine al; al.text = artist; al.japanese = hasKana(artist);
+        const float ty = a.y + H * (overlay ? 0.30f : 0.28f);
+        DrawKaraokeLine(dl, tl, 0, cx, ty, 0.5f, ts, W * 0.86f, ip, false, introA);
+        if (!artist.empty()) DrawKaraokeLine(dl, al, 0, cx, ty + ts * 1.5f, 0.5f, ts * 0.55f, W * 0.8f, ip, false, 0.9f * introA);
+    }
+    // 표시할 줄 (순번)
+    int showA = -1, showB = -1;
+    if (k < 0) { showA = 0; showB = idx.size() > 1 ? 1 : -1; }
+    else if (finished) { showA = -1; }
+    else if (inGap) { showA = k + 1; showB = k + 2 < (int)idx.size() && gapBefore(k + 2) < 8.0 ? k + 2 : -1; }
+    else { showA = k; showB = k + 1 < (int)idx.size() && gapBefore(k + 1) < 8.0 ? k + 1 : -1; }
+    // 블록(긴 간주 사이) 안에서 위/아래 번갈아
+    std::vector<int> par(idx.size(), 0);
+    for (int j = 1; j < (int)idx.size(); ++j) par[j] = gapBefore(j) > 8.0 ? 0 : 1 - par[j - 1];
+    if (showA >= 0 && showB >= 0 && par[showA] == par[showB]) showB = -1;
+    if (introShown) showA = showB = -1;   // 곡 제목·가수가 떠 있는 동안은 가사를 그리지 않음 (겹쳐 보이지 않게)
+    // 일본어 곡은 한 줄이 3단(후리가나·원문·한글 독음)이라 조금 작게
+    const float jpK = (Ld->japanese && (g.lyrics.rubyOn || g.lyrics.furiOn)) ? 0.8f : 1.0f;
+    const float base = jpK * (tj ? H * 0.21f * tjK : style == 2 ? std::clamp(H * 0.11f, px(20), px(48)) : std::clamp(H * (overlay ? 0.13f : 0.15f), px(24), px(66))) * g.lyrics.scale;
+    const float maxW = W * (tj ? (tjK > 1.0f ? std::min(0.9f, 0.74f + (tjK - 1.0f) * 0.4f) : 0.74f) : style == 2 ? 0.90f : 0.84f);
+    // 줄 칸 높이는 곡 전체에서 같게: 후리가나·한글 독음이 있는 줄과 없는 줄(영어 등)이 섞여도 위·아래 줄이 겹치지 않고,
+    // 원문 글자 높이가 칸마다 같은 자리에 오게 함
+    bool anyFuri = false, anyKor = false;
+    for (int i : idx) {
+        if (g.lyrics.furiOn && !lines[i].furi.empty()) anyFuri = true;
+        if (g.lyrics.rubyOn) for (auto& sg : lines[i].ruby) if (!sg.ruby.empty()) { anyKor = true; break; }
+    }
+    const float furiSlot = anyFuri ? base * 0.42f * 1.12f : 0.0f, mainSlot = base * 1.18f, korSlot = anyKor ? base * 0.5f * 1.3f : 0.0f;
+    const float rowH = furiSlot + mainSlot + korSlot;
+    auto lineAt = [&](int ord, float& outY, float& outX, float& outAlign) {
+        const LineLayout lo = DrawKaraokeLine(dl, lines[idx[ord]], 0, 0, 0, 0, base, maxW, pal, false, 1, true);
+        const float inSlot = std::max(0.0f, furiSlot - lo.rubyH) + std::max(0.0f, (mainSlot - lo.size * 1.18f) * 0.5f);   // 칸 안에서 원문 높이 맞춤
+        if (style == 2) {
+            outAlign = 0.5f; outX = cx;
+            outY = (overlay ? b.y - H * 0.34f : a.y + H * 0.36f) + (ord == showA ? 0.0f : rowH * 1.08f) + inSlot;
+        } else {
+            const float bottom = b.y - H * (tj ? 0.08f : overlay ? 0.06f : 0.10f) - (tjK > 1.0f ? gTjBigLift * (tjK - 1.0f) / 0.5f * ImGui::GetIO().DisplaySize.y : 0.0f);
+            const float y2 = bottom - rowH, y1 = y2 - rowH - base * 0.25f;
+            if (tj) gTjLyricsTop = y1;
+            const float tjM = tjK > 1.0f ? std::max(0.35f, 1.0f - (tjK - 1.0f) * 1.3f) : 1.0f;   // 큰 가사는 여백을 줄임
+            const float ml = tj ? 0.16f * tjM : 0.07f, mr = tj ? 0.21f * tjM : 0.07f;   // TJ: 첫 줄은 왼쪽에서 조금 들여, 둘째 줄은 오른쪽 끝을 안쪽에
+            if (par[ord] == 0) { outAlign = 0.0f; outX = a.x + W * ml; outY = y1 + inSlot; }
+            else { outAlign = 1.0f; outX = b.x - W * mr; outY = y2 + inSlot; }
+        }
+    };
+    if (overlay && style == 2) dl->AddRectFilledMultiColor(ImVec2(a.x, b.y - H * 0.45f), b, 0, 0, IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
+    if (overlay && style != 2 && !tj) dl->AddRectFilledMultiColor(ImVec2(a.x, b.y - H * 0.40f), b, 0, 0, IM_COL32(0, 0, 0, 110), IM_COL32(0, 0, 0, 110));
+    const int fadeFrom = dl->VtxBuffer.Size;   // 가사 줄 페이드 인 (제목이 사라진 직후)
+    // 모던: 이전 줄을 위에 흐리게
+    if (style == 2 && showA > 0 && !inGap) {
+        float y, x, al; lineAt(showA, y, x, al);
+        DrawKaraokeLine(dl, lines[idx[showA - 1]], 1e9, cx, y - base * 1.6f, 0.5f, base * 0.5f, maxW, pal, true, 0.45f);
+    }
+    for (int ord : {showA, showB}) {
+        if (ord < 0) continue;
+        float y, x, al; lineAt(ord, y, x, al);
+        const LyLine& l = lines[idx[ord]];
+        const bool started = l.t <= t;
+        const float sz = (style == 2 && ord != showA) ? base * 0.62f : base;
+        const LineLayout lo = DrawKaraokeLine(dl, l, t, x, y, al, sz, maxW, pal, started && t > l.wipeEnd + 0.05, (style == 2 && ord != showA) ? 0.7f : 1.0f);
+        // 박자 카운트다운 (●●●●): 간주 뒤 첫 줄
+        if (!started && (l.t - t) < 4 * beat && gapBefore(ord) > 3 * beat) {
+            const int n = std::clamp((int)std::ceil((l.t - t) / beat), 0, 4);
+            const float left = x - lo.width * al, r = std::max(px(5), lo.size * 0.13f);
+            for (int d = 0; d < 4; ++d) {
+                const ImVec2 c(style == 2 ? cx - r * 4.5f + d * r * 3 : left + r + d * r * 3, y - r * 1.8f);
+                if (d < n) { if (pal.outline) dl->AddCircleFilled(c, r + px(1.5f), pal.lineA); dl->AddCircleFilled(c, r, style == 2 ? IM_COL32_WHITE : pal.fillB); }
+                else dl->AddCircle(c, r, IM_COL32(255, 255, 255, 60), 0, px(1.2f));
+            }
+        }
+    }
+    fadeVtx(dl, fadeFrom, lyricsA);
+    if (inGap && lines[idx[k + 1]].t - t > 6.0 && !tj) {  // 긴 간주 표시 (노래방 모드는 화면 위쪽에 따로)
+        FontScope f(F, 13.0f);
+        const char* tx = "♪  간주  ♪";
+        const ImVec2 ts = ImGui::CalcTextSize(tx);
+        dl->AddText(ImVec2(cx - ts.x / 2, a.y + H * 0.18f), IM_COL32(255, 255, 255, 150), tx);
+    }
+    dl->PopClipRect();
+}
+
+#include "gui_lyedit.inl"
+
+// 가사 상태 + 싱크 조절 막대
+static char gLyrQuery[256] = "";
+static void LyricsBar() {
+    auto& L = g.lyrics;
+    const float y0 = ImGui::GetCursorPosY();
+    // 자리가 좁으면(화면 크기를 키웠을 때) 단계적으로 줄임: ±0.5 숨김 → 짧은 이름 → '자동' 숨김
+    const float availW = ImGui::GetWindowContentRegionMax().x - ImGui::GetCursorPosX();
+    int lv = 0;
+    const float widths[4] = {706, 610, 546, 492};
+    while (lv < 3 && px(widths[lv]) + px(140) > availW) ++lv;
+    const float rightW = px(widths[lv]);
+    ImGui::SetCursorPosY(y0 + px(2));
+    ImGui::BeginGroup();
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList(); const ImVec2 p = ImGui::GetCursorScreenPos();
+        const bool ok = L.data && L.data->synced;
+        if (L.busy) { const float ph = (float)act::now() * 6; for (int k = 0; k < 3; ++k) dl->AddCircleFilled(ImVec2(p.x + px(4) + k * px(8), p.y + px(15)), px(2.5f), IM_COL32(255, 255, 255, (int)(90 + 160 * (0.5f + 0.5f * std::sin(ph - k))))); }
+        else if (ok) dl->AddCircleFilled(ImVec2(p.x + px(6), p.y + px(15)), px(4), C_WHITE);
+        else dl->AddCircle(ImVec2(p.x + px(6), p.y + px(15)), px(4), C_DIM, 0, px(1.5f));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(L.busy ? 26 : 16));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(6));
+        FontScope f(F, 12.5f);
+        std::string st = L.status;
+        const float maxw = availW - rightW - px(40);
+        while (!st.empty() && ImGui::CalcTextSize(st.c_str()).x > maxw) { while (!st.empty() && (st.back() & 0xC0) == 0x80) st.pop_back(); if (!st.empty()) st.pop_back(); }
+        TextCol(L.approx ? C_TEXT : C_DIM, "%s%s", st.c_str(), st.size() < L.status.size() ? "…" : "");
+    }
+    ImGui::EndGroup();
+    // 오른쪽 정렬 버튼들
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - rightW);
+    ImGui::SetCursorPosY(y0);
+    const bool syncable = L.data && L.data->synced;
+    ImGui::BeginDisabled(!syncable);
+    ImGui::PushID("lyrsync");
+    if (lv == 0) { if (Button("-0.5", false, 44, 30)) act::lyricsOffset(-0.5); ImGui::SameLine(0, px(4)); }
+    if (Button("-0.1", false, 44, 30)) act::lyricsOffset(-0.1); ImGui::SameLine(0, px(4));
+    {
+        char b[32]; snprintf(b, sizeof b, "%+.1f초", L.offset);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        FontScope f(FB, 13.5f);
+        const ImVec2 ts = ImGui::CalcTextSize(b);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + (px(58) - ts.x) / 2, p.y + (px(30) - ts.y) / 2), syncable ? C_WHITE : C_FAINT, b);
+        ImGui::InvisibleButton("##off", ImVec2(px(58), px(30)));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("가사 싱크 (더블클릭: 0으로)\n+ 는 가사가 늦게, - 는 일찍 나옵니다\n단축키 [ ]  (Shift: 0.5초)");
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) act::lyricsSetOffset(0);
+    }
+    ImGui::SameLine(0, px(4));
+    if (Button("+0.1", false, 44, 30)) act::lyricsOffset(0.1); ImGui::SameLine(0, px(4));
+    if (lv == 0) { if (Button("+0.5", false, 44, 30)) act::lyricsOffset(0.5); ImGui::SameLine(0, px(4)); }
+    ImGui::SameLine(0, px(6));
+    if (Button("탭 싱크", true, 74, 30)) act::lyricsTap();
+    if (g.lyrics.guide.active) {   // 첫 소절 싱크 안내 중: 탭 싱크 버튼을 깜빡여 알려 줌
+        const float ph = 0.5f + 0.5f * std::sin((float)act::now() * 5.0f);
+        const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax(), e(px(3), px(3));
+        ImGui::GetWindowDrawList()->AddRect(ImVec2(r0.x - e.x, r0.y - e.y), ImVec2(r1.x + e.x, r1.y + e.y), IM_COL32(90, 200, 255, (int)(90 + 150 * ph)), (r1.y - r0.y) / 2 + e.y, 0, px(2));
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("첫 가사가 들리는 순간 누르면 첫 소절이 그 자리에 맞춰집니다 (단축키 T)\n곡을 처음 틀 때(첫 소절 안내 중)는 언제 누르든 첫 소절 기준이고,\n싱크를 맞춘 곡의 중간에서는 지금 시작하는 줄에 맞춥니다");
+    if (lv < 3) {
+        ImGui::SameLine(0, px(4));
+        if (Button("자동", false, 50, 30)) act::lyricsAutoAlign();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("음원에서 목소리 구간을 찾아 자동으로 맞춥니다 (원곡 음원일 때)");
+    }
+    ImGui::PopID();
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, px(10));
+    if (lv >= 2 ? Button("검색", false, 54, 30) : Button("가사 검색", false, 78, 30)) {
+        L.showSearch = true;
+        if (!gLyrQuery[0] && g.song.loaded) { const std::string q = cleanTitle(g.song.title, true); snprintf(gLyrQuery, sizeof gLyrQuery, "%s", q.c_str()); }
+    }
+    ImGui::SameLine(0, px(4));
+    if (lv >= 2 ? Button("열기", false, 50, 30) : Button("가져오기", false, 70, 30)) act::lyricsOpenFile();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("싱크를 맞춘 가사 파일(lrc·srt·ass·vtt·txt)을 가져와 이 곡에 적용합니다");
+    ImGui::SameLine(0, px(4));
+    if (lv >= 2 ? Button("저장", false, 50, 30) : Button("내보내기", false, 70, 30)) lyexp::begin(g.lyrics.data, g.lyrics.offset, false);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("지금 가사를 파일로 저장합니다 (LRC·SRT·ASS 노래방 자막·텍스트)");
+    ImGui::SameLine(0, px(4));
+    if (Button("편집", true, 56, 30)) lyed::openEditor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("가사 내용·줄마다 시각·독음을 고치고 탭 싱크로 다시 맞춥니다 (단축키 E)");
+}
+
+static void LyricsSearchPopup() {
+    auto& L = g.lyrics;
+    if (L.showSearch && !ImGui::IsPopupOpen("가사 검색")) ImGui::OpenPopup("가사 검색");
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(px(620), ds.x * 0.8f), std::min(px(560), ds.y * 0.8f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(18)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(C_POPUP));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, gLightNow ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f));
+    bool open = true;
+    if (ImGui::BeginPopupModal("가사 검색", &open, ImGuiWindowFlags_NoTitleBar)) {
+        if (!L.showSearch) ImGui::CloseCurrentPopup();
+        { FontScope f(FB, 18.0f); TextCol(C_WHITE, "가사 검색"); }
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - px(30));
+        if (IconButton("close", IC_CLOSE, 30)) { L.showSearch = false; ImGui::CloseCurrentPopup(); }
+        { FontScope f(F, 12.5f); TextCol(C_DIM, "LRCLIB에서 찾습니다 · '가수 제목'처럼 입력하세요"); }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - px(84));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(9)));
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputTextWithHint("##lq", "예: 아이유 밤편지", gLyrQuery, sizeof gLyrQuery, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleVar();
+        ImGui::SameLine(0, px(8));
+        if ((Button("검색", true, 76, 36) || enter) && !L.searching) act::lyricsSearch(gLyrQuery);
+        if (!L.searchMsg.empty()) { FontScope f(F, 12.5f); TextCol(C_DIM, "%s", L.searchMsg.c_str()); }
+        if (L.hits.empty() && !L.searching) {
+            ImGui::Dummy(ImVec2(0, px(6)));
+            if (Button("자동으로 다시 찾기", false, 0, 30)) { act::lyricsRetry(); L.showSearch = false; ImGui::CloseCurrentPopup(); }
+        }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        ImGui::BeginChild("hits", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (size_t i = 0; i < L.hits.size(); ++i) {
+            const LyricsHit& h = L.hits[i];
+            ImGui::PushID((int)i);
+            const ImVec2 a = ImGui::GetCursorScreenPos(); const float rw = ImGui::GetContentRegionAvail().x;
+            if (ImGui::InvisibleButton("##h", ImVec2(rw, px(52)))) { act::lyricsPick((int)i); ImGui::CloseCurrentPopup(); }
+            if (ImGui::IsItemHovered()) dl->AddRectFilled(a, ImVec2(a.x + rw, a.y + px(52)), C_CARD2, px(10));
+            { FontScope f(F, 14.0f); dl->AddText(ImVec2(a.x + px(14), a.y + px(8)), C_TEXT, h.track.c_str()); }
+            {
+                FontScope f(F, 12.0f);
+                std::string sub = h.artist + "  ·  " + fmtTime(h.duration);
+                if (g.song.loaded) { char b[32]; snprintf(b, sizeof b, "  (곡과 %+.0f초)", h.duration - g.song.lenSec); sub += b; }
+                dl->AddText(ImVec2(a.x + px(14), a.y + px(29)), C_DIM, sub.c_str());
+                const char* badge = h.word ? "단어 싱크" : (h.synced ? "동기 가사" : "싱크 없음");
+                const ImVec2 bs = ImGui::CalcTextSize(badge);
+                const ImVec2 b0(a.x + rw - bs.x - px(30), a.y + px(15)), b1(a.x + rw - px(10), a.y + px(37));
+                if (h.synced) dl->AddRectFilled(b0, b1, C_WHITE, px(11)); else dl->AddRect(b0, b1, C_LINE, px(11));
+                dl->AddText(ImVec2(b0.x + px(10), b0.y + (px(22) - bs.y) / 2), h.synced ? C_BLACK : C_DIM, badge);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    if (!open) L.showSearch = false;
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
+// ====================================================================== 상단 바
+static void TopBar(float w, float h) {
+    float logoEnd = 0, rightStart = 0;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), C_BG);
+    dl->AddLine(ImVec2(p.x, p.y + h - 1), ImVec2(p.x + w, p.y + h - 1), C_LINE);
+    // 로고
+    {
+        FontScope f(FB, 19.0f);
+        dl->AddText(ImVec2(p.x + px(24), p.y + (h - ImGui::GetFontSize()) / 2), C_WHITE, "KaraEnv");
+        const float lw = ImGui::CalcTextSize("KaraEnv").x;
+        FontScope f2(F, 11.5f);
+        dl->AddText(ImVec2(p.x + px(28) + lw, p.y + (h - ImGui::GetFontSize()) / 2 + px(2)), C_FAINT, "2.38");
+        logoEnd = px(28) + lw + ImGui::CalcTextSize("2.38").x;
+    }
+    // 오른쪽: 상태 칩
+    {
+        FontScope f(F, 12.5f);
+        float x = p.x + w - px(24);
+        auto chip = [&](const std::string& s, bool strong) {
+            const ImVec2 ts = ImGui::CalcTextSize(s.c_str());
+            const float cw = ts.x + px(22);
+            x -= cw;
+            const ImVec2 a(x, p.y + (h - px(28)) / 2), b(x + cw, p.y + (h + px(28)) / 2);
+            if (strong) dl->AddRectFilled(a, b, C_WHITE, px(14));
+            else dl->AddRect(a, b, C_LINE, px(14), 0, px(1));
+            dl->AddText(ImVec2(x + px(11), a.y + (px(28) - ts.y) / 2), strong ? C_BLACK : C_TEXT, s.c_str());
+            x -= px(8);
+        };
+        char b[64];
+        if (g.recording) { snprintf(b, sizeof b, "● REC %s", fmtTime(g.recSec).c_str()); chip(b, true); }
+        snprintf(b, sizeof b, "CPU %.0f%%", g.st.cpu * 100); chip(b, false);
+        snprintf(b, sizeof b, "%s · %.0f kHz", g.st.modeText.c_str(), g.st.sr / 1000.0); chip(b, false);
+        if (g.st.deviceOk && !g.karaoke) snprintf(b, sizeof b, "마이크 꺼짐");
+        else if (g.st.deviceOk) snprintf(b, sizeof b, "지연 %.1f ms", g.st.estLatencyMs + (std::fabs(g.p.keyShift.load()) > 0.01f || g.p.autotuneOn.load() ? g.voice->shiftLatencyMs.load() : 0.0f));
+        else snprintf(b, sizeof b, "장치 없음");
+        chip(b, false);
+        // 입력/출력 미터
+        x -= px(104);
+        const float my = p.y + h / 2;
+        FontScope fm(F, 10.5f);
+        auto meter = [&](float y, float pk, const char* lab) {
+            dl->AddText(ImVec2(x, y - ImGui::GetFontSize() / 2), C_FAINT, lab);
+            const float mx = x + px(28), mw = px(70);
+            const float n = std::clamp((linToDb(pk) + 60) / 60, 0.0f, 1.0f);
+            dl->AddRectFilled(ImVec2(mx, y - px(2)), ImVec2(mx + mw, y + px(2)), C_LINE, px(2));
+            if (n > 0) dl->AddRectFilled(ImVec2(mx, y - px(2)), ImVec2(mx + mw * n, y + px(2)), C_WHITE, px(2));
+        };
+        meter(my - px(8), g.st.inPk, "IN");
+        meter(my + px(8), g.st.outPk, "OUT");
+        // 테마 버튼 (해/달)
+        x -= px(16) + px(34);
+        const ImVec2 bc(x + px(17), my);
+        ImGui::SetCursorScreenPos(ImVec2(x, my - px(17)));
+        if (ImGui::InvisibleButton("##theme", ImVec2(px(34), px(34)))) { g.theme = gLightNow ? 0 : 1; }
+        const bool hv = ImGui::IsItemHovered();
+        if (hv) { dl->AddCircleFilled(bc, px(17), C_CARD2, 32); ImGui::SetTooltip(gLightNow ? "나이트 모드로" : "라이트 모드로"); }
+        if (gLightNow) {   // 달
+            dl->AddCircleFilled(bc, px(8), C_TEXT, 32);
+            dl->AddCircleFilled(ImVec2(bc.x + px(4), bc.y - px(3)), px(7), hv ? C_CARD2 : C_BG, 32);
+        } else {           // 해
+            dl->AddCircleFilled(bc, px(4.5f), C_TEXT, 24);
+            for (int k = 0; k < 8; ++k) {
+                const float a = k * 3.14159265f / 4;
+                dl->AddLine(ImVec2(bc.x + std::cos(a) * px(7.5f), bc.y + std::sin(a) * px(7.5f)), ImVec2(bc.x + std::cos(a) * px(10), bc.y + std::sin(a) * px(10)), C_TEXT, px(1.6f));
+            }
+        }
+        rightStart = x;
+    }
+    // 가운데: 지금 재생
+    {
+        // 로고와 오른쪽 칩 사이에서 가운데 (화면 크기를 키워 자리가 좁으면 줄임)
+        const float left = p.x + logoEnd + px(24), right = rightStart - px(24);
+        const float cw = std::max(0.0f, std::min({px(520), w * 0.38f, right - left}));
+        const float cx = std::clamp(p.x + (w - cw) / 2, left, std::max(left, right - cw));
+        if (cw >= px(60)) {
+        FontScope f(F, 13.0f);
+        std::string t = g.song.loaded ? g.song.title : (g.song.loading ? g.song.loadMsg : std::string("곡을 예약하거나 열어 주세요"));
+        const ImU32 col = g.song.loaded ? C_TEXT : C_DIM;
+        ImVec2 ts = ImGui::CalcTextSize(t.c_str());
+        if (ts.x > cw) { while (!t.empty() && ImGui::CalcTextSize((t + "…").c_str()).x > cw) { while (!t.empty() && (t.back() & 0xC0) == 0x80) t.pop_back(); if (!t.empty()) t.pop_back(); } t += "…"; ts = ImGui::CalcTextSize(t.c_str()); }
+        dl->AddText(ImVec2(cx + (cw - ts.x) / 2, p.y + px(14)), col, t.c_str());
+        if (g.song.loaded && g.song.queueId >= 0) {   // 제목을 누르면 곡 정보 고치기
+            const ImVec2 save = ImGui::GetCursorScreenPos();
+            ImGui::SetCursorScreenPos(ImVec2(cx + (cw - ts.x) / 2 - px(6), p.y + px(10)));
+            ImGui::InvisibleButton("##songmeta", ImVec2(ts.x + px(34), ts.y + px(8)));
+            if (ImGui::IsItemHovered()) {
+                DrawIcon(dl, IC_EDIT, ImVec2(cx + (cw + ts.x) / 2 + px(12), p.y + px(14) + ts.y / 2), px(7), C_DIM);
+                ImGui::SetTooltip("눌러서 곡 정보(제목·가수) 고치기");
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            }
+            if (ImGui::IsItemClicked()) metaed::openFor(g.song.queueId);
+            RestoreCursor(save);
+        }
+        const float by = p.y + px(38);
+        dl->AddRectFilled(ImVec2(cx, by), ImVec2(cx + cw, by + px(3)), C_LINE, px(2));
+        if (g.song.loaded && g.song.lenSec > 0)
+            dl->AddRectFilled(ImVec2(cx, by), ImVec2(cx + cw * (float)std::clamp(g.song.posSec / g.song.lenSec, 0.0, 1.0), by + px(3)), C_WHITE, px(2));
+    }
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+// ====================================================================== 사이드바
+static int gPage = 0;
+static void Sidebar(float w, float h) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), C_SIDE);
+    dl->AddLine(ImVec2(p.x + w - 1, p.y), ImVec2(p.x + w - 1, p.y + h), C_LINE);
+    struct Nav { const char* name; Icon ic; };
+    static const Nav navs[] = {{"노래방", IC_MIC}, {"보컬", IC_SLIDERS}, {"공간", IC_SPACE}, {"피치", IC_PITCH},
+                               {"녹음", IC_REC}, {"프리셋", IC_GRID}, {"설정", IC_GEAR}, {"도움말", IC_HELP}};
+    float y = p.y + px(18);
+    FontScope f(F, 14.5f);
+    for (int i = 0; i < 8; ++i) {
+        const ImVec2 a(p.x + px(12), y), b(p.x + w - px(12), y + px(42));
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##nav", ImVec2(b.x - a.x, b.y - a.y))) gPage = i;
+        const bool hov = ImGui::IsItemHovered();
+        ImGui::PopID();
+        const bool sel = gPage == i;
+        if (sel) dl->AddRectFilled(a, b, C_WHITE, px(10));
+        else if (hov) dl->AddRectFilled(a, b, C_CARD2, px(10));
+        const ImU32 col = sel ? C_BLACK : (hov ? C_WHITE : C_DIM);
+        DrawIcon(dl, navs[i].ic, ImVec2(a.x + px(22), a.y + px(21)), px(9), col, sel ? 1.8f : 1.6f);
+        dl->AddText(ImVec2(a.x + px(44), a.y + (px(42) - ImGui::GetFontSize()) / 2), col, navs[i].name);
+        if (i == 4 && g.recording) dl->AddCircleFilled(ImVec2(b.x - px(16), a.y + px(21)), px(4), sel ? C_BLACK : C_WHITE);
+        y += px(46);
+    }
+    // 하단: VOICE EFFECT APPLY (구분선 위) · 빠른 토글
+    float by = p.y + h - px(118);
+    {
+        const float ky = by - px(46);
+        const ImVec2 ka(p.x + px(12), ky), kb(p.x + w - px(12), ky + px(38));
+        ImGui::SetCursorScreenPos(ka);
+        const bool kc = ImGui::InvisibleButton("##karaoke_row", ImVec2(kb.x - ka.x, kb.y - ka.y));
+        const bool khv = ImGui::IsItemHovered();
+        if (g.karaoke) dl->AddRectFilled(ka, kb, C_CARD2, px(10));
+        else if (khv) dl->AddRect(ka, kb, C_LINE, px(10), 0, px(1));
+        if (g.karaoke) dl->AddCircleFilled(ImVec2(ka.x + px(12), ka.y + px(19)), px(3.5f), IM_COL32(255, 70, 90, 255));   // 켜짐: 빨간 점 (마이크 사용 중)
+        {   // 이름이 길어 사이드바 폭에 맞춰 글자 크기를 줄임 (토글과 겹치지 않게)
+            const char* kl = "VOICE EFFECT APPLY";
+            const float tx = ka.x + px(g.karaoke ? 22 : 10), room = (p.x + w - px(22) - px(36) - px(8)) - tx;
+            float fs = 14.0f;
+            { FontScope f0(FB, fs); const float tw = ImGui::CalcTextSize(kl).x; if (tw > room) fs = std::max(10.5f, fs * room / tw); }
+            FontScope fb(FB, fs);
+            dl->AddText(ImVec2(tx, ka.y + (px(38) - ImGui::GetFontSize()) / 2), g.karaoke ? C_WHITE : C_DIM, kl);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - px(22) - px(36), ky + px(9)));
+        bool kv = g.karaoke;
+        if (Toggle("##karaoke", &kv) || kc) act::setKaraoke(!g.karaoke);
+        if (khv || ImGui::IsItemHovered())
+            ImGui::SetTooltip("켜면 마이크 소리에 보컬·공간 효과를 입혀 헤드폰으로 내보냅니다 (단축키 K)\n끄면 마이크를 열지 않고 반주만 재생해요. 프로그램을 켤 때마다 꺼진 채 시작합니다.");
+    }
+    dl->AddLine(ImVec2(p.x + px(20), by), ImVec2(p.x + w - px(20), by), C_LINE);
+    by += px(14);
+    auto quick = [&](const char* label, AB& a) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + px(22), by + px(2)));
+        TextCol(a.load() ? C_WHITE : C_DIM, "%s", label);
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - px(22) - px(36), by + px(1)));
+        Toggle(label, a);
+        by += px(34);
+    };
+    quick("바이패스", g.p.bypass);
+    quick("음소거", g.p.mute);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + px(22), by + px(4)));
+    { FontScope f2(F, 11.5f); TextCol(C_FAINT, "%s", g.currentPreset.empty() ? "사용자 설정" : g.currentPreset.c_str()); }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+// ====================================================================== 페이지: 노래방
+static char gUrl[1024] = "";
+// 입력한 글이 링크인지 (아니면 유튜브 검색어)
+static bool looksLikeUrl(const std::string& s0) {
+    const std::string s = trim(s0);
+    if (s.empty()) return false;
+    if (s.find("://") != std::string::npos) return true;
+    for (const char* p : {"www.", "youtu.be/", "youtube.com/", "m.youtube.com/", "music.youtube.com/"}) if (s.rfind(p, 0) == 0) return true;
+    return false;
+}
+static char gYtsQ[256] = "";
+static std::string fmtDur(double d) {
+    if (d <= 0) return "";
+    const int s = (int)std::lround(d); char b[24];
+    if (s >= 3600) snprintf(b, sizeof b, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60); else snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60);
+    return b;
+}
+static std::string fmtViews(long long v) {
+    if (v <= 0) return "";
+    char b[32];
+    if (v >= 100000000LL) snprintf(b, sizeof b, "조회수 %.1f억회", v / 1e8);
+    else if (v >= 10000LL) snprintf(b, sizeof b, v >= 1000000LL ? "조회수 %.0f만회" : "조회수 %.1f만회", v / 1e4);
+    else snprintf(b, sizeof b, "조회수 %lld회", v);
+    return b;
+}
+
+// 유튜브 검색 결과 창: 영상을 골라 예약
+static void YtSearchPopup() {
+    auto& S = g.yts;
+    if (!S.open) return;
+    if (!ImGui::IsPopupOpen("유튜브 검색")) ImGui::OpenPopup("유튜브 검색");
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.92f, px(820)), ds.y * 0.84f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(16)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(C_POPUP));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, gLightNow ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f));
+    if (ImGui::BeginPopupModal("유튜브 검색", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        bool close = false, addAndClose = false;
+        {
+            FontScope f0(F, 14.0f);
+            { FontScope f(FB, 20.0f); TextCol(C_WHITE, "유튜브 검색"); }
+            ImGui::SameLine(0, px(12)); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(7));
+            { FontScope f(F, 12.5f); TextCol(C_DIM, "영상을 골라 예약하세요"); }
+            const float right = ImGui::GetWindowContentRegionMax().x;
+            ImGui::SetCursorPos(ImVec2(right - px(76), px(14)));
+            if (Button("닫기", false, 76, 32)) close = true;
+            ImGui::SetCursorPosY(px(58));
+            // 검색 칸
+            const float bw = px(76);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - px(8));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(9)));
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            const bool enter = ImGui::InputTextWithHint("##ytsq", "제목, 가수, \"노래방\" 같은 말로 찾아보세요", gYtsQ, sizeof gYtsQ, ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::PopStyleVar();
+            ImGui::SameLine(0, px(8));
+            if (Button("검색", true, 76, 36) || enter) {
+                if (looksLikeUrl(gYtsQ)) { act::addUrl(trim(gYtsQ)); close = true; }
+                else act::ytSearch(gYtsQ);
+            }
+            ImGui::Dummy(ImVec2(0, px(4)));
+            // 결과
+            const float footH = px(22);
+            ImGui::BeginChild("ytslist", ImVec2(0, ImGui::GetContentRegionAvail().y - footH), ImGuiChildFlags_None);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float avail = ImGui::GetContentRegionAvail().x;
+            if (S.busy || !S.msg.empty()) {
+                ImGui::Dummy(ImVec2(0, px(40)));
+                std::string m = S.msg;
+                if (S.busy) { const int d = (int)(act::now() * 3) % 4; m += std::string(d, '.'); }
+                FontScope f(F, 14.0f);
+                const ImVec2 ts = ImGui::CalcTextSize(m.c_str());
+                ImGui::SetCursorPosX((avail - ts.x) / 2);
+                TextCol(C_DIM, "%s", m.c_str());
+            }
+            const float rowH = px(84), tw = px(128), th = px(72);
+            for (size_t i = 0; i < S.hits.size(); ++i) {
+                auto& h = S.hits[i];
+                ImGui::PushID((int)i);
+                const ImVec2 a = ImGui::GetCursorScreenPos();
+                ImGui::SetNextItemAllowOverlap();
+                ImGui::InvisibleButton("##row", ImVec2(avail, rowH));
+                const bool hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(a, ImVec2(a.x + avail, a.y + rowH));
+                if (hov) dl->AddRectFilled(a, ImVec2(a.x + avail, a.y + rowH), C_CARD2, px(10));
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                    if (!h.added) act::addUrl("https://www.youtube.com/watch?v=" + h.id, h.title);
+                    h.added = true; addAndClose = true;
+                }
+                // 썸네일
+                const ImVec2 t0(a.x + px(6), a.y + (rowH - th) / 2), t1(t0.x + tw, t0.y + th);
+                if (h.tex) dl->AddImageRounded(ImTextureRef((ImTextureID)h.tex), t0, t1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(8));
+                else dl->AddRectFilled(t0, t1, C_CARD2, px(8));
+                const std::string du = fmtDur(h.dur);
+                if (!du.empty()) {
+                    FontScope f(FB, 11.0f);
+                    const ImVec2 ds2 = ImGui::CalcTextSize(du.c_str());
+                    const ImVec2 b1(t1.x - px(5), t1.y - px(5)), b0(b1.x - ds2.x - px(8), b1.y - ds2.y - px(2));
+                    dl->AddRectFilled(b0, b1, IM_COL32(0, 0, 0, 200), px(4));
+                    dl->AddText(ImVec2(b0.x + px(4), b0.y + px(1)), IM_COL32_WHITE, du.c_str());
+                }
+                // 글자
+                const float x = t1.x + px(14), bwid = px(88), textW = avail - (x - a.x) - bwid - px(16);
+                {
+                    ImFont* tf = (FJ && hasKana(h.title)) ? FJ : FB;
+                    FontScope f(tf, 14.5f);
+                    ImGui::PushClipRect(ImVec2(x, a.y), ImVec2(x + textW, a.y + rowH), true);
+                    const float fs = ImGui::GetFontSize();
+                    dl->AddText(tf, fs, ImVec2(x, a.y + px(14)), C_WHITE, h.title.c_str(), nullptr, textW);
+                    ImGui::PopClipRect();
+                }
+                {
+                    FontScope f(F, 12.0f);
+                    std::string sub = h.channel;
+                    const std::string vw = fmtViews(h.views);
+                    if (!vw.empty()) sub += (sub.empty() ? "" : "  ·  ") + vw;
+                    dl->AddText(ImVec2(x, a.y + rowH - px(28)), C_DIM, sub.c_str());
+                }
+                // 예약 버튼
+                ImGui::SetCursorScreenPos(ImVec2(a.x + avail - bwid - px(8), a.y + (rowH - px(34)) / 2));
+                if (h.added) { ImGui::BeginDisabled(); Button("예약됨", false, 88, 34); ImGui::EndDisabled(); }
+                else if (Button("예약", true, 88, 34)) { act::addUrl("https://www.youtube.com/watch?v=" + h.id, h.title); h.added = true; }
+                ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + rowH + px(4)));
+                ImGui::Dummy(ImVec2(0, 0));
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+            FontScope ff(F, 12.0f);
+            TextCol(C_FAINT, "예약을 누르면 목록에 추가되고 바로 받기 시작해요 · 더블클릭하면 예약하고 닫힘 · 링크를 넣으면 검색 없이 예약");
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true;
+        }
+        if (close || addAndClose) { act::ytSearchClose(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
+static ImVec4 gQueueRect, gStageRect;   // 끌어 놓기 대상 (화면 좌표, 이번 프레임)
+static void QueuePanel(float w, float h) {
+    { const ImVec2 p = ImGui::GetCursorScreenPos(); gQueueRect = ImVec4(p.x, p.y, p.x + w, p.y + h); }
+    BeginCard("예약 목록", w, h);
+    {
+        const float bw = px(64);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - px(8));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(9)));
+        const bool enter = ImGui::InputTextWithHint("##url", "유튜브 링크 또는 제목·가수로 검색", gUrl, sizeof gUrl, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleVar();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("링크를 붙여 넣으면 바로 예약하고,\n제목이나 가수를 입력하면 유튜브에서 검색해 영상을 고를 수 있어요");
+        ImGui::SameLine(0, px(8));
+        const bool isLink = looksLikeUrl(gUrl);
+        if ((Button(isLink || !gUrl[0] ? "추가" : "검색", true, 64, 36) || enter) && trim(gUrl).size()) {
+            if (isLink) { std::string u = trim(gUrl); if (u.rfind("www.", 0) == 0 || u.rfind("youtu", 0) == 0 || u.rfind("m.youtube", 0) == 0) u = "https://" + u; act::addUrl(u); }
+            else { snprintf(gYtsQ, sizeof gYtsQ, "%s", trim(gUrl).c_str()); act::ytSearch(gYtsQ); }
+            gUrl[0] = 0;
+        }
+        if (Button("파일 추가", false, 0, 30)) act::addFiles();
+        ImGui::SameLine(0, px(12));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(5));
+        bool an = g.autoNext; if (Toggle("autonext", &an)) g.autoNext = an;
+        ImGui::SameLine(0, px(8)); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(1)); Label("자동으로 다음 곡");
+    }
+    ImGui::Dummy(ImVec2(0, px(4)));
+    ImGui::BeginChild("qlist", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+    std::vector<QueueItem> items;
+    { std::lock_guard<std::mutex> lk(g.qmx); items = g.queue; }
+    if (items.empty()) {
+        ImGui::Dummy(ImVec2(0, px(30)));
+        FontScope f(F, 13.0f);
+        TextCol(C_FAINT, "  예약된 곡이 없습니다.");
+        TextCol(C_FAINT, "  유튜브 링크·검색이나 음악/영상 파일을 추가하세요.");
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (size_t i = 0; i < items.size(); ++i) {
+        const QueueItem& it = items[i];
+        ImGui::PushID(it.id);
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        const float rw = ImGui::GetContentRegionAvail().x, rh = px(54);
+        // 줄 위에 올리는 버튼(재생·위·아래·삭제)이 클릭을 받을 수 있게 겹침 허용
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##row", ImVec2(rw, rh));
+        const bool rowHov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
+        // 버튼을 누르고 있는 동안(활성 상태)에도 줄이 '올려진' 상태로 남아야 버튼이 사라지지 않고 클릭이 완료됨
+        const bool hov = (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                          ImGui::IsMouseHoveringRect(a, ImVec2(a.x + rw, a.y + rh))) || ImGui::IsItemActive();
+        const bool dbl = rowHov && ImGui::IsMouseDoubleClicked(0);
+        const bool cur = g.song.queueId == it.id;
+        if (cur) dl->AddRectFilled(a, ImVec2(a.x + rw, a.y + rh), C_CARD2, px(10));
+        else if (hov) dl->AddRectFilled(a, ImVec2(a.x + rw, a.y + rh), C_CARDHOV, px(10));
+        if (cur) dl->AddRectFilled(ImVec2(a.x, a.y + px(12)), ImVec2(a.x + px(3), a.y + rh - px(12)), C_WHITE, px(2));
+        {
+            FontScope f(FB, 13.0f);
+            char n[8]; snprintf(n, sizeof n, "%02d", (int)i + 1);
+            dl->AddText(ImVec2(a.x + px(12), a.y + px(10)), cur ? C_WHITE : C_FAINT, n);
+        }
+        const float tx = a.x + px(42), tw = rw - px(42) - (hov ? px(146) : px(12));
+        {
+            FontScope f(F, 13.5f);
+            const std::string full = it.displayTitle();
+            std::string t = full;
+            while (!t.empty() && ImGui::CalcTextSize((t + "…").c_str()).x > tw) { while (!t.empty() && (t.back() & 0xC0) == 0x80) t.pop_back(); if (!t.empty()) t.pop_back(); }
+            if (t.size() < full.size()) t += "…";
+            dl->AddText(ImVec2(tx, a.y + px(8)), C_TEXT, t.c_str());
+        }
+        {
+            FontScope f(F, 11.5f);
+            std::string s;
+            switch (it.st) {
+                case QueueItem::Waiting: s = it.isUrl ? (it.stage.empty() ? "YouTube · 대기 중" : "YouTube · " + it.stage) : "파일"; break;
+                case QueueItem::Downloading: { char b[96]; snprintf(b, sizeof b, "%s %.0f%%", it.stage.empty() ? "다운로드" : it.stage.c_str(), it.progress * 100); s = b; break; }
+                case QueueItem::Ready: s = it.isUrl ? "YouTube" : "파일"; break;
+                case QueueItem::Failed: s = "오류 · " + it.err; break;
+            }
+            if (cur) s = (g.song.playing ? "재생 중 · " : "일시정지 · ") + s;
+            const float chipW = px(86);
+            dl->PushClipRect(ImVec2(tx, a.y), ImVec2(a.x + rw - chipW - px(14), a.y + rh), true);
+            dl->AddText(ImVec2(tx, a.y + px(30)), it.st == QueueItem::Failed ? C_TEXT : C_DIM, s.c_str());
+            dl->PopClipRect();
+            // '뮤직 비디오' 체크 (오른쪽 아래): 켜면 이 곡은 기본·노래방 모드 모드 모두 배경에 영상
+            if (it.mv || hov || cur) {
+                const ImVec2 c0(a.x + rw - chipW - px(8), a.y + px(30)), c1(c0.x + chipW, c0.y + px(18));
+                const ImVec2 save = ImGui::GetCursorScreenPos();
+                ImGui::SetCursorScreenPos(c0);
+                if (ImGui::InvisibleButton("##mv", ImVec2(chipW, c1.y - c0.y))) act::setQueueMV(it.id, !it.mv);
+                const bool chv = ImGui::IsItemHovered();
+                if (chv) ImGui::SetTooltip("뮤직 비디오: 체크하면 이 곡은 기본·노래방 모드 모드 모두 배경에 영상을 틉니다\n(유튜브 곡은 영상을 받아 두고, 영상 파일로 넣은 곡은 그 파일을 틀어요)");
+                RestoreCursor(save);
+                const float bs = px(12), by0 = c0.y + (c1.y - c0.y - bs) / 2, bx0 = c0.x + px(4);
+                if (chv) dl->AddRectFilled(c0, c1, C_CARDHOV, px(6));
+                if (it.mv) {
+                    dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bs, by0 + bs), C_WHITE, px(3));
+                    dl->AddLine(ImVec2(bx0 + bs * 0.22f, by0 + bs * 0.52f), ImVec2(bx0 + bs * 0.43f, by0 + bs * 0.74f), C_BLACK, px(1.6f));
+                    dl->AddLine(ImVec2(bx0 + bs * 0.43f, by0 + bs * 0.74f), ImVec2(bx0 + bs * 0.8f, by0 + bs * 0.28f), C_BLACK, px(1.6f));
+                } else dl->AddRect(ImVec2(bx0, by0), ImVec2(bx0 + bs, by0 + bs), chv ? C_DIM : C_FAINT, px(3), 0, px(1.2f));
+                dl->AddText(ImVec2(bx0 + bs + px(6), c0.y + (c1.y - c0.y - ImGui::GetFontSize()) / 2), it.mv ? C_TEXT : (chv ? C_DIM : C_FAINT), "뮤직 비디오");
+            }
+            if (it.st == QueueItem::Downloading) {
+                const float by = a.y + rh - px(6), bx1 = tx + tw;
+                dl->AddRectFilled(ImVec2(tx, by), ImVec2(bx1, by + px(2)), C_LINE);
+                dl->AddRectFilled(ImVec2(tx, by), ImVec2(tx + (bx1 - tx) * it.progress, by + px(2)), C_WHITE);
+            }
+        }
+        if (hov) {
+            const ImVec2 save = ImGui::GetCursorScreenPos();
+            float bx = a.x + rw - px(142);
+            ImGui::SetCursorScreenPos(ImVec2(bx, a.y + px(3)));
+            if (IconButton("play", IC_PLAY, 28, false, "지금 부르기")) act::playQueue(it.id);
+            ImGui::SameLine(0, px(0)); if (IconButton("edit", IC_EDIT, 28, false, "곡 정보(제목·가수) 고치기")) metaed::openFor(it.id);
+            ImGui::SameLine(0, px(0)); if (IconButton("up", IC_UP, 28, false, "위로")) act::moveQueue(it.id, -1);
+            ImGui::SameLine(0, px(0)); if (IconButton("dn", IC_DOWN, 28, false, "아래로")) act::moveQueue(it.id, 1);
+            ImGui::SameLine(0, px(0)); if (IconButton("rm", IC_CLOSE, 28, false, "삭제")) act::removeQueue(it.id);
+            RestoreCursor(save);
+        }
+        if (dbl) act::playQueue(it.id);
+        ImGui::Dummy(ImVec2(0, px(2)));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    EndCard();
+}
+
+static void ScorePanel(float w, float h) {
+    const bool fin = g.finalScore >= 0 && !g.scoring;
+    BeginCard("점수", w, h, nullptr, fin ? "지난 곡 최종" : (g.scoring ? "실시간" : nullptr));
+    const int sc = fin ? g.finalScore : g.scorer.score();
+    const float acc = fin ? g.finalAcc : g.scorer.accuracy(), stb = fin ? g.finalStab : g.scorer.stability(), cov = fin ? g.finalCov : g.scorer.coverage();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    {
+        FontScope f(FB, 54.0f);
+        char b[8]; snprintf(b, sizeof b, "%d", (g.scoring || fin) ? sc : 0);
+        ImGui::GetWindowDrawList()->AddText(p, (g.scoring || fin) ? C_WHITE : C_FAINT, b);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x + px(110), p.y + px(4)));
+    ImGui::BeginGroup();
+    auto bar = [&](const char* n, float v) {
+        { FontScope f(F, 12.0f); TextCol(C_DIM, "%s", n); }
+        ImGui::SameLine(px(60));
+        const ImVec2 b = ImGui::GetCursorScreenPos(); const float bw = ImGui::GetContentRegionAvail().x;
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(b.x, b.y + px(7)), ImVec2(b.x + bw, b.y + px(10)), C_LINE, px(2));
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(b.x, b.y + px(7)), ImVec2(b.x + bw * std::clamp(v, 0.0f, 1.0f), b.y + px(10)), C_WHITE, px(2));
+        ImGui::Dummy(ImVec2(bw, px(16)));
+    };
+    bar("음정", acc); bar("안정", stb); bar("성량", cov);
+    ImGui::EndGroup();
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + px(76)));
+    {
+        FontScope f(F, 11.5f);
+        char kb[64];
+        if (g.song.analyzed) snprintf(kb, sizeof kb, "기준 조성 %s %s", noteName(g.songScale.root), g.songScale.type == SCALE_MINOR ? "minor" : "major");
+        else snprintf(kb, sizeof kb, "곡을 재생하면 조성을 분석해 채점합니다");
+        TextCol(C_FAINT, "%s", kb);
+    }
+    EndCard();
+}
+
+static void jumpInterlude();
+static void jumpBar(int dir);
+
+// 첫 소절 싱크 안내 카드 (가사 영역 위쪽 가운데). 처음 찾은 가사·검색해서 고른 가사일 때
+//  topY: 카드 위끝, cx: 가운데, maxW: 최대 폭
+static void SyncGuideCard(float cx, float topY, float maxW) {
+    auto& G = g.lyrics.guide;
+    const bool done = !G.active && act::now() < G.doneUntil && !G.doneMsg.empty();
+    if (!(G.active || done) || !g.song.loaded) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 save = ImGui::GetCursorScreenPos();
+    if (done) {   // 맞춘 뒤 잠깐: 작은 알약
+        FontScope f(F, 13.5f);
+        const float a = (float)std::clamp((G.doneUntil - act::now()) / 0.4, 0.0, 1.0);
+        const ImVec2 ts = ImGui::CalcTextSize(G.doneMsg.c_str());
+        const ImVec2 p0(cx - ts.x / 2 - px(18), topY), p1(cx + ts.x / 2 + px(18), topY + ts.y + px(16));
+        dl->AddRectFilled(p0, p1, alpha(IM_COL32(16, 22, 40, 235), a), (p1.y - p0.y) / 2);
+        dl->AddCircleFilled(ImVec2(p0.x + px(12), (p0.y + p1.y) / 2), px(3.5f), alpha(IM_COL32(90, 210, 130, 255), a));
+        dl->AddText(ImVec2(p0.x + px(22), p0.y + px(8)), alpha(IM_COL32(235, 238, 245, 255), a), G.doneMsg.c_str());
+        return;
+    }
+    const double t = g.song.posSec - g.lyrics.offset;
+    const bool before = t < G.firstT - 0.3;
+    const bool busy = g.lyrics.busy;
+    // 한 줄짜리 막대: ● 제목 · 안내 · 버튼들 (가사를 가리지 않게 낮게)
+    std::string title = "첫 소절 싱크", msg;
+    if (busy) msg = "가사를 자동으로 맞추는 중… 끝나면 첫 소절에서 확인해 주세요";
+    else if (before) {
+        const int sec = (int)std::ceil(G.firstT - t);
+        msg = "첫 가사가 들리는 순간 T를 누르세요";
+        if (sec <= 99) { char c[48]; snprintf(c, sizeof c, " · 지금 싱크로 %d초 뒤", sec); msg += c; }
+    } else if (G.fromStart) { title = "싱크 확인"; msg = "첫 소절이 가사와 맞았나요? 어긋났으면 [다시 듣기] 후 첫 가사에서 T"; }
+    else msg = "[첫 소절부터] 다시 듣고, 첫 가사가 들리는 순간 T를 누르세요";
+    const float btnH = 28.0f, gapB = px(6), padX = px(14), h = px(btnH) + px(12);
+    // 버튼 폭 (px 전 단위)
+    struct B { const char* label; float w; int kind; bool primary; };   // kind 0 탭 · 1 맞아요 · 2 다시 듣기
+    B btns[3]; int nb = 0;
+    if (before) { btns[nb++] = {"지금!  T", 76, 0, true}; btns[nb++] = {"맞아요  Enter", 104, 1, false}; }
+    else if (G.fromStart) { btns[nb++] = {"맞아요  Enter", 104, 1, true}; btns[nb++] = {"다시 듣기", 78, 2, false}; }
+    else { btns[nb++] = {"첫 소절부터", 92, 2, true}; btns[nb++] = {"맞아요  Enter", 104, 1, false}; }
+    float bw = px(58);   // 나중에
+    for (int i = 0; i < nb; ++i) bw += px(btns[i].w) + gapB;
+    float tw1, tw2;
+    { FontScope f(FB, 13.5f); tw1 = ImGui::CalcTextSize(title.c_str()).x; }
+    { FontScope f(F, 13.0f); tw2 = ImGui::CalcTextSize(msg.c_str()).x; }
+    const float want = padX + px(14) + tw1 + px(12) + tw2 + px(16) + bw + padX;
+    const float w = std::min(maxW, want);
+    const ImVec2 p0(cx - w / 2, topY), p1(cx + w / 2, topY + h);
+    dl->AddRectFilled(ImVec2(p0.x, p0.y + px(3)), ImVec2(p1.x, p1.y + px(3)), IM_COL32(0, 0, 0, 80), h / 2);
+    dl->AddRectFilled(p0, p1, IM_COL32(16, 22, 40, 238), h / 2);
+    dl->AddRect(p0, p1, IM_COL32(90, 200, 255, 130), h / 2, 0, px(1.2f));
+    float x = p0.x + padX;
+    {
+        const float ph = 0.5f + 0.5f * std::sin((float)act::now() * 5.0f);
+        dl->AddCircleFilled(ImVec2(x + px(4), p0.y + h / 2), px(4), IM_COL32(90, 200, 255, (int)(140 + 115 * ph)));
+        x += px(14);
+        FontScope f(FB, 13.5f); dl->AddText(ImVec2(x, p0.y + (h - ImGui::GetFontSize()) / 2), IM_COL32(255, 255, 255, 255), title.c_str());
+        x += tw1 + px(12);
+    }
+    const float btnX0 = p1.x - padX - bw + gapB;
+    {   // 안내 (자리가 모자라면 잘림)
+        FontScope f(F, 13.0f);
+        dl->PushClipRect(ImVec2(x, p0.y), ImVec2(btnX0 - px(10), p1.y), true);
+        dl->AddText(ImVec2(x, p0.y + (h - ImGui::GetFontSize()) / 2), IM_COL32(215, 222, 235, 255), msg.c_str());
+        dl->PopClipRect();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(btnX0, p0.y + px(6)));
+    FontScope fb(F, 12.5f);
+    ImGui::PushID("syncguide");
+    ImGui::BeginDisabled(busy);
+    for (int i = 0; i < nb; ++i) {
+        if (i) ImGui::SameLine(0, gapB);
+        if (Button(btns[i].label, btns[i].primary, btns[i].w, btnH)) {
+            if (btns[i].kind == 0) act::lyricsTap(); else if (btns[i].kind == 1) act::lyricsSyncConfirm(); else act::lyricsSyncReplay();
+        }
+        ImGui::SetItemTooltip("%s", btns[i].kind == 0 ? "첫 가사가 들리는 순간 누르면 첫 소절이 지금 시작하도록 맞춰집니다 (T)"
+                                  : btns[i].kind == 1 ? "싱크가 맞으면 눌러 주세요. 이 곡은 다시 묻지 않아요 (Enter)"
+                                                       : "첫 가사 6초 전으로 돌아가 다시 들어요");
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, gapB);
+    if (Button("나중에", false, 58, btnH)) act::lyricsSyncDismiss();
+    ImGui::SetItemTooltip("이번에는 닫아요. 다음에 이 곡을 틀면 다시 안내해요");
+    ImGui::PopID();
+    RestoreCursor(save);
+}
+
+static void TransportCard(float w, float h) {
+    BeginCard("##transport", w, h);
+    ImGui::SetCursorPosY(px(16));
+    auto& s = g.song;
+    // 재생 버튼들
+    const float rowY = ImGui::GetCursorPosY();
+    if (IconButton("play", s.playing ? IC_PAUSE : IC_PLAY, 48, true, s.playing ? "일시정지" : "재생")) act::togglePlay();
+    ImGui::SameLine(0, px(8)); ImGui::SetCursorPosY(rowY + px(8));
+    if (IconButton("stop", IC_STOP, 32, false, "정지")) act::stopSong();
+    ImGui::SameLine(0, px(2)); ImGui::SetCursorPosY(rowY + px(8));
+    if (IconButton("next", IC_NEXT, 32, false, "다음 곡 (N)")) act::nextSong();
+    ImGui::SameLine(0, px(12)); ImGui::SetCursorPosY(rowY + px(8));
+    ImGui::BeginDisabled(!s.loaded);
+    if (IconButton("barprev", IC_BARPREV, 32, false, "한 소절 뒤로 ( , )")) jumpBar(-1);
+    ImGui::SameLine(0, px(2)); ImGui::SetCursorPosY(rowY + px(8));
+    if (Button("간주 점프", false, 80, 32)) jumpInterlude();
+    ImGui::SetItemTooltip("간주 점프 (J) — 전주·간주·후주를 건너뜀");
+    ImGui::SameLine(0, px(2)); ImGui::SetCursorPosY(rowY + px(8));
+    if (IconButton("barnext", IC_BARNEXT, 32, false, "한 소절 앞으로 ( . )")) jumpBar(+1);
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, px(16)); ImGui::SetCursorPosY(rowY + px(8));
+    // 탐색 바
+    const ImVec2 sp(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + px(2) - px(14) + px(16) - px(16));
+    const float sw = ImGui::GetContentRegionAvail().x - px(110);
+    ImGui::InvisibleButton("seek", ImVec2(sw, px(32)));
+    static bool dragging = false; static float dragN = 0;
+    const bool hov = ImGui::IsItemHovered();
+    float n = s.lenSec > 0 ? (float)(s.posSec / s.lenSec) : 0.0f;
+    if (ImGui::IsItemActive()) { dragging = true; dragN = std::clamp((ImGui::GetIO().MousePos.x - sp.x) / sw, 0.0f, 1.0f); }
+    if (dragging && !ImGui::IsItemActive()) { dragging = false; if (s.loaded) act::seek(dragN * s.lenSec); }
+    if (dragging) n = dragN;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float y = sp.y + px(16);
+    dl->AddRectFilled(ImVec2(sp.x, y - px(2)), ImVec2(sp.x + sw, y + px(2)), C_LINE, px(2));
+    if (s.loaded && s.procProgress < 0.999f && s.tempo > 0) {  // 키/템포 처리 진행 (회색)
+        dl->AddRectFilled(ImVec2(sp.x, y - px(2)), ImVec2(sp.x + sw * s.procProgress, y + px(2)), C_FAINT, px(2));
+    }
+    dl->AddRectFilled(ImVec2(sp.x, y - px(2)), ImVec2(sp.x + sw * n, y + px(2)), C_WHITE, px(2));
+    if (hov || dragging) dl->AddCircleFilled(ImVec2(sp.x + sw * n, y), px(7), C_WHITE);
+    {
+        FontScope f(F, 12.5f);
+        std::string tt = fmtTime(n * s.lenSec) + " / " + fmtTime(s.lenSec);
+        dl->AddText(ImVec2(sp.x + sw + px(14), y - px(8)), C_DIM, tt.c_str());
+    }
+    // 정보 + MR 조절
+    ImGui::SetCursorPos(ImVec2(px(18), px(82)));
+    {
+        FontScope f(F, 12.5f);
+        char info[160];
+        if (s.analyzed) {
+            const int kr = ((s.keyRoot + s.mrKey) % 12 + 12) % 12;
+            snprintf(info, sizeof info, "BPM %.0f   ·   키 %s %s%s", s.bpm * s.tempo, noteName(kr), s.keyMinor ? "minor" : "major",
+                     s.mrKey ? (s.mrKey > 0 ? "  (원곡 +" : "  (원곡 ") : "");
+            std::string str = info;
+            if (s.mrKey) { char k[16]; snprintf(k, sizeof k, "%d)", s.mrKey); str += k; }
+            TextCol(C_DIM, "%s", str.c_str());
+        } else TextCol(C_FAINT, "%s", s.loaded ? "분석 중…" : "곡 정보 없음");
+        if (s.starved) { ImGui::SameLine(0, px(16)); TextCol(C_WHITE, "처리 중…"); }
+    }
+    ImGui::SetCursorPos(ImVec2(px(18), px(116)));
+    ImGui::BeginGroup();
+    Label("MR 키"); int k = s.mrKey;
+    if (Stepper("mrkey", &k, -12, 12, "%+d", 58)) act::setKeyTempo(k, s.tempo);
+    ImGui::EndGroup();
+    ImGui::SameLine(0, px(26));
+    ImGui::BeginGroup();
+    Label("템포");
+    {
+        int tp = (int)std::lround(s.tempo * 100);
+        ImGui::PushID("tempo");
+        bool ch = false;
+        if (IconButton("m", IC_MINUS, 32)) { tp = std::max(50, tp - 5); ch = true; }
+        ImGui::SameLine(0, px(4));
+        char b[16]; snprintf(b, sizeof b, "%d%%", tp);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        { FontScope f(FB, 20.0f); const ImVec2 ts = ImGui::CalcTextSize(b); dl->AddText(ImVec2(p.x + (px(70) - ts.x) / 2, p.y + (px(32) - ts.y) / 2), C_WHITE, b); }
+        ImGui::InvisibleButton("##v", ImVec2(px(70), px(32)));
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) { tp = 100; ch = true; }
+        ImGui::SameLine(0, px(4));
+        if (IconButton("p", IC_PLUS, 32)) { tp = std::min(150, tp + 5); ch = true; }
+        ImGui::PopID();
+        if (ch) act::setKeyTempo(s.mrKey, tp / 100.0f);
+    }
+    ImGui::EndGroup();
+    // 볼륨 노브는 오른쪽 정렬
+    {
+        const float kw = std::max(px(54 + 22), px(78));
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - kw * 2 - px(4));
+        ImGui::SetCursorPosY(px(84));
+        float v = g.p.mrDb.load(); if (Knob("반주", &v, -40, 6, -6, "%.0f dB", false, 1.0f, 46)) g.p.mrDb = v;
+        ImGui::SameLine(0, px(4)); ImGui::SetCursorPosY(px(84));
+        v = g.p.voiceDb.load(); if (Knob("내 목소리", &v, -30, 12, 0, "%.0f dB", false, 1.0f, 46)) g.p.voiceDb = v;
+    }
+    EndCard();
+}
+
+static void PageKaraoke(float w, float h) {
+    const float gap = px(16), rightW = std::max(px(320), w * 0.27f), mainW = w - rightW - gap;
+    ImGui::BeginGroup();
+    {
+        const float transH = px(206);
+        const float stageH = h - transH - gap;
+        { const ImVec2 p = ImGui::GetCursorScreenPos(); gStageRect = ImVec4(p.x, p.y, p.x + mainW, p.y + stageH); }
+        BeginCard("##stage", mainW, stageH);
+        const float barH = px(44);
+        ImGui::SetCursorPos(ImVec2(px(12), px(12)));
+        {   // 노래방 모드 (전체 화면 노래방) · 음정 그래프 켜기/끄기
+            FontScope fb(FB, 13.0f);
+            if (Button("노래방 모드  F11", true, 0, 28)) act::setTjMode(true);
+            ImGui::SameLine(0, px(16));
+            const float ty0 = ImGui::GetCursorPosY();
+            ImGui::SetCursorPosY(ty0 + px(3));
+            bool pg = g.pitchGraphOn; if (Toggle("pitchgraph", &pg)) g.pitchGraphOn = pg;
+            ImGui::SameLine(0, px(8)); ImGui::SetCursorPosY(ty0 + px(5));
+            FontScope fr(F, 13.0f);
+            const bool narrow = mainW < px(600);   // 화면 크기를 키워 자리가 좁으면 짧은 이름
+            TextCol(g.pitchGraphOn ? C_TEXT : C_DIM, narrow ? "그래프" : "음정 그래프");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("노래방 화면 아래의 음정 그래프를 켜고 끕니다 (단축키 G)");
+            auto tog = [&](const char* id, bool& v, const char* label, const char* tip) {
+                ImGui::SameLine(0, px(20)); ImGui::SetCursorPosY(ty0 + px(3));
+                bool b = v; if (Toggle(id, &b)) { v = b; }
+                ImGui::SameLine(0, px(8)); ImGui::SetCursorPosY(ty0 + px(5));
+                TextCol(v ? C_TEXT : C_DIM, "%s", label);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+            };
+            tog("klyrics", g.kLyrics, narrow ? "가사" : "싱크 가사", "가사 화면에 싱크 가사를 보이거나 숨깁니다 (단축키 L)\n노래방 모드는 노래방 모드 화면의 '가사' 버튼으로 따로 정해요");
+            tog("kvideo", g.kVideo, narrow ? "영상" : "유튜브 영상", "가사 화면 뒤에 이 곡의 유튜브 영상을 노래에 맞춰 소리 없이 틉니다 (단축키 Y)\n영상이 없는 곡은 받아 오고, FFmpeg가 있어야 재생돼요");
+        }
+        ImGui::SetCursorPos(ImVec2(px(12), px(12) + px(28) + px(8)));
+        const float topY = ImGui::GetCursorPosY();
+        const ImVec2 avail(mainW - px(24), stageH - topY - px(12) - barH);
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        ImDrawList* sdl = ImGui::GetWindowDrawList();
+        const bool graph = g.pitchGraphOn;
+        if (!g.song.loaded) {
+            if (graph) PitchGraph(avail, true);
+            else { sdl->AddRectFilled(o, ImVec2(o.x + avail.x, o.y + avail.y), C_SCREEN, px(12)); ImGui::Dummy(avail); }
+            const ImVec2 p = ImGui::GetItemRectMin();
+            FontScope f(FB, 22.0f);
+            const char* t = g.song.loading ? g.song.loadMsg.c_str() : "노래할 곡을 골라 주세요";
+            ImVec2 ts = ImGui::CalcTextSize(t);
+            sdl->AddText(ImVec2(p.x + (avail.x - ts.x) / 2, p.y + avail.y / 2 - px(30)), C_WHITE, t);
+            FontScope f2(F, 13.5f);
+            const char* t2 = "오른쪽 예약 목록에 유튜브 링크를 붙여넣거나, 음악 파일을 추가하세요";
+            ts = ImGui::CalcTextSize(t2);
+            sdl->AddText(ImVec2(p.x + (avail.x - ts.x) / 2, p.y + avail.y / 2 + px(6)), C_DIM, t2);
+        } else {
+            // 가사 화면: 위 가사, 아래 음정 그래프
+            const float lyrH = graph ? avail.y * 0.68f : avail.y;
+            const ImVec2 la = o, lb(o.x + avail.x, o.y + lyrH);
+            g.lyricsPanelVisible = true;
+            const bool wantVid = g.kVideo || g.songMV;   // '뮤직 비디오' 곡은 스위치와 상관없이 영상
+            const bool vid = wantVid && g.bgVid.tex && g.bgVid.w > 0 && g.bgVid.h > 0;
+            if (vid) {   // 유튜브 영상: 잘리지 않게 화면 안에 맞춤 (남는 곳은 검게)
+                sdl->AddRectFilled(la, lb, IM_COL32(0, 0, 0, 255), px(12));
+                const float k = std::min(avail.x / g.bgVid.w, lyrH / g.bgVid.h), dw = g.bgVid.w * k, dh = g.bgVid.h * k;
+                const ImVec2 p0(la.x + (avail.x - dw) / 2, la.y + (lyrH - dh) / 2), p1(p0.x + dw, p0.y + dh);
+                if (dw >= avail.x - 1 && dh >= lyrH - 1) sdl->AddImageRounded(ImTextureRef((ImTextureID)g.bgVid.tex), p0, p1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(12));
+                else sdl->AddImage(ImTextureRef((ImTextureID)g.bgVid.tex), p0, p1);
+            } else sdl->AddRectFilled(la, lb, IM_COL32(14, 14, 16, 255), px(12));
+            const bool guideHere = g.kLyrics;
+            if (g.kLyrics) DrawLyrics(la, lb, vid);
+            else if (!vid) {   // 가사를 껐고 영상도 없으면: 빈 화면에 안내
+                const int st = g.lyrics.style;
+                ImU32 t0 = IM_COL32(14, 14, 16, 255), t1 = t0;
+                if (st == 0) { t0 = IM_COL32(12, 20, 52, 255); t1 = IM_COL32(2, 4, 14, 255); } else if (st == 1) { t0 = IM_COL32(26, 22, 30, 255); t1 = IM_COL32(4, 3, 6, 255); }
+                sdl->AddRectFilledMultiColor(la, lb, t0, t0, t1, t1);
+                FontScope f(F, 14.0f);
+                const char* tx = "싱크 가사를 숨겼어요  ·  L 키로 다시 보기";
+                const ImVec2 ts = ImGui::CalcTextSize(tx);
+                sdl->AddText(ImVec2(la.x + (avail.x - ts.x) / 2, la.y + (lyrH - ts.y) / 2), C_DIM, tx);
+            }
+            ImGui::Dummy(ImVec2(avail.x, lyrH));
+            if (wantVid && !vid) {   // 영상이 아직 없으면 까닭 (+ FFmpeg 설치 버튼)
+                const ImVec2 save = ImGui::GetCursorScreenPos();
+                FontScope f(F, 12.5f);
+                const std::string msg = !g.ffmpegFound ? std::string(g.ffBusy ? g.ffMsg : "영상을 틀려면 FFmpeg가 필요해요") : (g.bgVid.status.empty() ? std::string("영상 준비 중…") : g.bgVid.status);
+                const ImVec2 ts = ImGui::CalcTextSize(msg.c_str());
+                const float bw = (!g.ffmpegFound && !g.ffBusy) ? px(104) : 0.0f, ph = px(34);
+                const float pw = ts.x + px(24) + (bw > 0 ? bw + px(8) : 0);
+                const ImVec2 p0(lb.x - px(12) - pw, la.y + px(12));
+                sdl->AddRectFilled(p0, ImVec2(p0.x + pw, p0.y + ph), IM_COL32(0, 0, 0, 150), ph / 2);
+                sdl->AddText(ImVec2(p0.x + px(12), p0.y + (ph - ts.y) / 2), IM_COL32(225, 225, 235, 230), msg.c_str());
+                if (bw > 0) {
+                    ImGui::SetCursorScreenPos(ImVec2(p0.x + px(12) + ts.x + px(8), p0.y + px(3)));
+                    if (Button("FFmpeg 설치", true, 104, 28)) act::installFfmpeg();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("영상 코덱 FFmpeg (약 100MB)를 받아 설치합니다");
+                }
+                RestoreCursor(save);
+            }
+            if (guideHere) SyncGuideCard(la.x + avail.x / 2, la.y + px(8), avail.x - px(16));
+            if (graph) { ImGui::SetCursorPosX(px(12)); PitchGraph(ImVec2(avail.x, avail.y - lyrH - px(8)), true); }
+        }
+        ImGui::SetCursorPos(ImVec2(px(12), stageH - px(12) - barH + px(8)));
+        LyricsBar();
+        EndCard();
+        ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
+        TransportCard(mainW, transH);
+    }
+    ImGui::EndGroup();
+    ImGui::SameLine(0, gap);
+    ImGui::BeginGroup();
+    const float scoreH = px(150);
+    QueuePanel(rightW, h - scoreH - gap);
+    ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
+    ScorePanel(rightW, scoreH);
+    ImGui::EndGroup();
+}
+
+// ====================================================================== 페이지: 보컬
+static float biquadMagDb(const Biquad& b, float f, float sr) {
+    const std::complex<float> z = std::polar(1.0f, -kTwoPi * f / sr), z2 = z * z;
+    const std::complex<float> num = b.b0 + b.b1 * z + b.b2 * z2, den = 1.0f + b.a1 * z + b.a2 * z2;
+    return 20.0f * std::log10(std::abs(num / den) + 1e-9f);
+}
+static void EqCurve(ImVec2 size) {
+    const float sr = (float)g.st.sr;
+    Biquad bq[5];
+    bq[0].setLowShelf(sr, g.p.eqLowHz, g.p.eqLowDb); bq[1].setPeak(sr, g.p.eqMidHz, g.p.eqMidQ, g.p.eqMidDb);
+    bq[2].setHighShelf(sr, g.p.eqHighHz, g.p.eqHighDb); bq[3].setPeak(sr, 3600.0f, 0.9f, g.p.presence * 9.0f);
+    bq[4].setHighpass(sr, g.p.hpfHz);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + size.x, p.y + size.y);
+    dl->AddRectFilled(p, q, C_SCREEN, px(10));
+    for (float f : {100.0f, 1000.0f, 10000.0f}) {
+        const float x = p.x + std::log(f / 20.0f) / std::log(1000.0f) * size.x;
+        dl->AddLine(ImVec2(x, p.y), ImVec2(x, q.y), alpha2(C_GRID, 10));
+        FontScope fs(F, 10.5f);
+        dl->AddText(ImVec2(x + px(4), q.y - px(16)), C_FAINT, f >= 1000 ? (f >= 10000 ? "10k" : "1k") : "100");
+    }
+    dl->AddLine(ImVec2(p.x, (p.y + q.y) / 2), ImVec2(q.x, (p.y + q.y) / 2), alpha2(C_GRID, 18));
+    std::vector<ImVec2> pts;
+    for (int i = 0; i <= 120; ++i) {
+        const float f = 20.0f * std::pow(1000.0f, i / 120.0f);
+        float db = 0; for (int k = 0; k < 5; ++k) if (k < 4 ? g.p.eqOn.load() : true) db += biquadMagDb(bq[k], f, sr);
+        pts.push_back(ImVec2(p.x + size.x * i / 120.0f, (p.y + q.y) / 2 - std::clamp(db, -15.0f, 15.0f) / 15.0f * size.y * 0.45f));
+    }
+    dl->AddPolyline(pts.data(), (int)pts.size(), C_WHITE, 0, px(2));
+    ImGui::Dummy(size);
+}
+
+static void PageVocal(float w, float h) {
+    (void)h;
+    Cols c(3);
+    const float r1 = px(300), r2 = px(262);
+    // 입력
+    BeginCard("입력", c.width(), r1, nullptr, "마이크");
+    Knob("입력 게인", g.p.inputGainDb, -24, 24, 0, "%+.0f dB"); KnobGap();
+    Knob("저역 컷", g.p.hpfHz, 20, 300, 90, "%.0f Hz", true); KnobGap();
+    Knob("게이트", g.p.gateThreshDb, -80, -20, -50, "%.0f dB");
+    ImGui::Dummy(ImVec2(0, px(6)));
+    ToggleRow("노이즈 게이트", g.p.gateOn);
+    Label("입력 레벨"); HMeter(g.st.inPk, (c.width() - px(36)) / S, 5);
+    EndCard(); c.next();
+    // EQ
+    BeginCard("EQ", c.width(2), r1, &g.p.eqOn, "3밴드 + 프레즌스");
+    {
+        const float cw = ImGui::GetContentRegionAvail().x;
+        ImGui::BeginGroup();
+        Knob("저음", g.p.eqLowDb, -12, 12, 0, "%+.1f dB"); KnobGap();
+        Knob("중음", g.p.eqMidDb, -12, 12, 0, "%+.1f dB"); KnobGap();
+        Knob("중음 위치", g.p.eqMidHz, 200, 5000, 1200, "%.0f Hz", true); KnobGap();
+        Knob("고음", g.p.eqHighDb, -12, 12, 0, "%+.1f dB"); KnobGap();
+        Knob("프레즌스", g.p.presence, 0, 1, 0.35f, "%.0f%%", false, 100);
+        ImGui::Dummy(ImVec2(0, px(4)));
+        EqCurve(ImVec2(cw, px(118)));
+        ImGui::EndGroup();
+    }
+    EndCard(); c.next(2);
+    // 컴프레서
+    BeginCard("컴프레서", c.width(), r2, &g.p.compOn, "볼륨 고르게");
+    Knob("임계값", g.p.compThreshDb, -50, 0, -22, "%.0f dB"); KnobGap();
+    Knob("비율", g.p.compRatio, 1, 12, 3, "%.1f:1", true); KnobGap();
+    Knob("메이크업", g.p.compMakeupDb, 0, 18, 4, "%+.0f dB");
+    Knob("어택", g.p.compAttackMs, 0.5f, 60, 6, "%.1f ms", true); KnobGap();
+    Knob("릴리즈", g.p.compReleaseMs, 20, 600, 140, "%.0f ms", true);
+    ImGui::SameLine(0, px(16));
+    ImGui::BeginGroup(); ImGui::Dummy(ImVec2(0, px(28))); GrMeter("감소", g.st.compGr, 20); ImGui::EndGroup();
+    EndCard(); c.next();
+    // 디에서
+    BeginCard("디에서", c.width(), r2, &g.p.deessOn, "치찰음 줄이기");
+    Knob("주파수", g.p.deessFreq, 3000, 11000, 6500, "%.0f Hz", true); KnobGap();
+    Knob("임계값", g.p.deessThreshDb, -60, -6, -32, "%.0f dB"); KnobGap();
+    Knob("최대 감소", g.p.deessMaxDb, 2, 20, 9, "%.0f dB");
+    ImGui::Dummy(ImVec2(0, px(10)));
+    GrMeter("치찰음 감소", g.st.deessGr, 20);
+    { FontScope f(F, 12.0f); TextCol(C_FAINT, "'스', '츠' 소리가 날카로울 때 임계값을 내리세요"); }
+    EndCard(); c.next();
+    // 하울링
+    BeginCard("하울링 억제", c.width(), r2, &g.p.howlOn, "스피커 사용 시");
+    Knob("감도", g.p.howlSens, 0, 1, 0.5f, "%.0f%%", false, 100);
+    ImGui::SameLine(0, px(16));
+    ImGui::BeginGroup();
+    Label("자동 노치");
+    int active = 0;
+    if (g.voice) for (auto& n : g.voice->howl.info) {
+        const float f = n.freq.load(), d = n.depth.load();
+        if (f <= 0) continue;
+        ++active;
+        FontScope fs(F, 12.0f);
+        TextCol(C_TEXT, "%5.0f Hz", f); ImGui::SameLine(px(70) + ImGui::GetCursorPosX() - ImGui::GetCursorPosX());
+        ImGui::SameLine(); TextCol(C_DIM, "-%.0f dB", d);
+    }
+    if (!active) { FontScope fs(F, 12.0f); TextCol(C_FAINT, g.p.howlOn.load() ? "감지된 하울링 없음" : "꺼짐"); }
+    ImGui::EndGroup();
+    ImGui::SetCursorPosY(r2 - px(16) - px(30));
+    if (Button("노치 초기화", false, 0, 30)) act::resetHowl();
+    EndCard();
+}
+
+// ====================================================================== 페이지: 공간
+static void PageSpace(float w, float h) {
+    (void)w; (void)h;
+    Cols c(2);
+    BeginCard("리버브", c.width(), px(300), &g.p.reverbOn, "공간의 울림");
+    {
+        static const char* names[RV_COUNT];
+        for (int i = 0; i < RV_COUNT; ++i) names[i] = reverbTypeName(i);
+        Segmented("rvtype", g.p.reverbType, names, RV_COUNT);
+        ImGui::Dummy(ImVec2(0, px(4)));
+        Knob("양", g.p.reverbMix, 0, 1, 0.28f, "%.0f%%", false, 100); KnobGap();
+        Knob("길이", g.p.reverbDecay, 0.3f, 2.5f, 1.0f, "×%.2f", true); KnobGap();
+        Knob("밝기", g.p.reverbBright, 0, 1, 0.5f, "%.0f%%", false, 100); KnobGap();
+        Knob("프리딜레이", g.p.reverbPreDelayMs, 0, 120, 20, "%.0f ms");
+        static const char* desc[RV_COUNT] = {"작은 방 · 짧고 가까운 울림", "녹음실 체임버 · 따뜻한 중간 울림", "공연장 · 넓고 부드러운 잔향",
+                                             "플레이트 · 밝고 촘촘한 보컬용 잔향", "대성당 · 아주 길고 웅장한 잔향", "기존 KaraEnv 리버브 (Freeverb)"};
+        ImGui::Dummy(ImVec2(0, px(2)));
+        FontScope f(F, 12.0f); TextCol(C_FAINT, "%s", desc[std::clamp(g.p.reverbType.load(), 0, RV_COUNT - 1)]);
+    }
+    EndCard(); c.next();
+    BeginCard("에코", c.width(), px(300), &g.p.echoOn, "메아리");
+    {
+        Knob("양", g.p.echoMix, 0, 1, 0.22f, "%.0f%%", false, 100); KnobGap();
+        Knob("반복", g.p.echoFeedback, 0, 0.9f, 0.33f, "%.0f%%", false, 100); KnobGap();
+        Knob("톤", g.p.echoTone, 0, 1, 0.5f, "%.0f%%", false, 100); KnobGap();
+        if (!g.p.echoSync.load()) Knob("시간", g.p.echoTimeMs, 40, 1500, 260, "%.0f ms", true);
+        else {
+            ImGui::BeginGroup();
+            const float t = 60000.0f / g.p.echoBpm.load() * echoDivBeats(g.p.echoDiv.load());
+            ImGui::Dummy(ImVec2(0, px(10)));
+            { FontScope f(FB, 22.0f); TextCol(C_WHITE, "%.0f", g.p.echoBpm.load()); }
+            { FontScope f(F, 12.0f); TextCol(C_DIM, "BPM · %.0f ms", t); }
+            ImGui::EndGroup();
+        }
+        ImGui::Dummy(ImVec2(0, px(2)));
+        const float cw = ImGui::GetContentRegionAvail().x;
+        ImGui::BeginGroup();
+        bool sync = g.p.echoSync.load();
+        if (Toggle("sync", &sync)) g.p.echoSync = sync;
+        ImGui::SameLine(0, px(8)); TextCol(C_TEXT, "박자 맞춤");
+        ImGui::SameLine(0, px(24));
+        bool pp = g.p.echoPingPong.load(); if (Toggle("pp", &pp)) g.p.echoPingPong = pp;
+        ImGui::SameLine(0, px(8)); TextCol(C_TEXT, "핑퐁 (좌우)");
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, px(4)));
+        if (g.p.echoSync.load()) {
+            static const char* divs[8]; for (int i = 0; i < 8; ++i) divs[i] = echoDivName(i);
+            Segmented("div", g.p.echoDiv, divs, 8, cw / S);
+            if (Button("탭", true, 64, 32)) act::tapTempo();
+            ImGui::SameLine(0, px(8));
+            if (Button(g.song.analyzed ? "곡 BPM 사용" : "곡 BPM 없음", false, 0, 32) && g.song.analyzed) g.p.echoBpm = g.song.bpm * g.song.tempo;
+            ImGui::SameLine(0, px(8));
+            float bpm = g.p.echoBpm.load();
+            ImGui::SetNextItemWidth(px(120));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(10), px(7)));
+            if (ImGui::DragFloat("##bpm", &bpm, 0.2f, 40, 240, "%.1f BPM")) g.p.echoBpm = bpm;
+            ImGui::PopStyleVar();
+        } else {
+            FontScope f(F, 12.0f); TextCol(C_FAINT, "박자 맞춤을 켜면 곡 BPM이나 탭 템포에 맞춰 에코 간격이 정해집니다");
+        }
+    }
+    EndCard(); c.next();
+    BeginCard("더블러 / 코러스", c.width(), px(232), nullptr, "목소리를 두껍게");
+    {
+        static const char* modes[] = {"끔", "더블러", "코러스"};
+        Segmented("mod", g.p.modMode, modes, 3, 300);
+        Knob("양", g.p.modMix, 0, 1, 0.35f, "%.0f%%", false, 100); KnobGap();
+        Knob("깊이", g.p.modDepth, 0, 1, 0.5f, "%.0f%%", false, 100); KnobGap();
+        Knob("속도", g.p.modRate, 0, 1, 0.4f, "%.0f%%", false, 100);
+    }
+    EndCard(); c.next();
+    BeginCard("출력", c.width(), px(232), nullptr, "최종 볼륨");
+    {
+        Knob("내 목소리", g.p.voiceDb, -30, 12, 0, "%+.0f dB"); KnobGap();
+        Knob("반주", g.p.mrDb, -40, 6, -6, "%+.0f dB");
+        ImGui::SameLine(0, px(20));
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(0, px(8)));
+        Label("목소리"); HMeter(g.st.voicePk, 200, 5);
+        ImGui::Dummy(ImVec2(0, px(4)));
+        Label("전체 출력"); HMeter(g.st.outPk, 200, 5);
+        ImGui::EndGroup();
+    }
+    EndCard();
+}
+
+// ====================================================================== 페이지: 피치
+static void PagePitch(float w, float h) {
+    (void)w; (void)h;
+    Cols c(2);
+    const bool shifting = std::fabs(g.p.keyShift.load()) > 0.01f || g.p.autotuneOn.load();
+    BeginCard("내 목소리 키", c.width(), px(268), nullptr, "반음 단위");
+    {
+        int k = (int)std::lround(g.p.keyShift.load());
+        if (Stepper("vkey", &k, -12, 12, "%+d", 90)) g.p.keyShift = (float)k;
+        ImGui::SameLine(0, px(18));
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(0, px(2)));
+        if (Button("원래 목소리로", false, 0, 30)) g.p.keyShift = 0.0f;
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, px(10)));
+        FontScope f(F, 12.5f);
+        if (shifting) TextCol(C_TEXT, "피치 처리 지연 +%.1f ms  (원음 대신 보정된 목소리를 내보냄)", g.voice ? g.voice->shiftLatencyMs.load() : 12.0f);
+        else TextCol(C_DIM, "0이면 원음 그대로 (추가 지연 없음)");
+        TextCol(C_FAINT, "화음만 켜면 원음은 지연 없이 나가고 화음만 살짝 늦습니다");
+        ImGui::Dummy(ImVec2(0, px(6)));
+        Label("품질 ↔ 지연 (그레인 길이)");
+        float wms = g.p.shiftWindowMs.load();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        if (ImGui::SliderFloat("##win", &wms, 12, 50, "%.0f ms")) g.p.shiftWindowMs = wms;
+    }
+    EndCard(); c.next();
+    // 튜너
+    BeginCard("튜너", c.width(), px(268), nullptr, "지금 부르는 음");
+    {
+        const float m = g.voice ? g.voice->meters.lastMidi.load() : 0.0f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos(); const float cw = ImGui::GetContentRegionAvail().x;
+        const int n = (int)std::lround(m);
+        const float cents = m > 0 ? (m - n) * 100.0f : 0.0f;
+        { FontScope f(FB, 46.0f); const char* t = m > 0 ? noteLabel(m).c_str() : "—"; std::string s = m > 0 ? noteLabel(m) : "—";
+          dl->AddText(ImVec2(p.x, p.y), m > 0 ? C_WHITE : C_FAINT, s.c_str()); (void)t; }
+        { FontScope f(F, 13.0f); char b[32]; snprintf(b, sizeof b, m > 0 ? "%+.0f 센트" : "소리 없음", cents); dl->AddText(ImVec2(p.x + px(2), p.y + px(58)), C_DIM, b); }
+        const float gx = p.x + px(150), gw = cw - px(150), gy = p.y + px(40);
+        dl->AddLine(ImVec2(gx, gy), ImVec2(gx + gw, gy), C_LINE, px(2));
+        for (int i = -2; i <= 2; ++i) { const float x = gx + gw / 2 + i * gw / 4; dl->AddLine(ImVec2(x, gy - px(i == 0 ? 14 : 6)), ImVec2(x, gy + px(i == 0 ? 14 : 6)), i == 0 ? C_DIM : C_LINE, px(1.5f)); }
+        if (m > 0) { const float x = gx + gw / 2 + std::clamp(cents / 50.0f, -1.0f, 1.0f) * gw / 2; dl->AddCircleFilled(ImVec2(x, gy), px(8), C_WHITE); }
+        { FontScope f(F, 11.0f); dl->AddText(ImVec2(gx - px(4), gy + px(18)), C_FAINT, "-50"); dl->AddText(ImVec2(gx + gw - px(18), gy + px(18)), C_FAINT, "+50"); }
+        ImGui::Dummy(ImVec2(cw, px(78)));
+        PitchGraph(ImVec2(cw, ImGui::GetContentRegionAvail().y - px(2)), false);
+    }
+    EndCard(); c.next();
+    // 오토튠
+    BeginCard("오토튠", c.width(), px(320), &g.p.autotuneOn, "음정 자동 보정");
+    {
+        Knob("보정 속도", g.p.atSpeed, 0, 1, 0.35f, "%.0f%%", false, 100); KnobGap();
+        Knob("보정 강도", g.p.atAmount, 0, 1, 1.0f, "%.0f%%", false, 100);
+        ImGui::SameLine(0, px(14));
+        ImGui::BeginGroup(); ImGui::Dummy(ImVec2(0, px(14)));
+        { FontScope f(F, 12.0f); TextCol(C_DIM, "속도 0%% = 로봇 효과"); TextCol(C_DIM, "속도 높을수록 자연스럽게"); }
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, px(4)));
+        ToggleRow("스케일 자동 (곡 조성 따라감)", g.p.scaleAuto, "scaleauto");
+        if (g.p.scaleAuto.load()) {
+            FontScope f2(F, 12.5f);
+            if (g.song.analyzed) TextCol(C_TEXT, "현재: %s %s", noteName(((g.song.keyRoot + g.song.mrKey) % 12 + 12) % 12), g.song.keyMinor ? "minor" : "major");
+            else TextCol(C_FAINT, "곡이 없으면 아래 수동 스케일을 사용합니다");
+        }
+        static const char* roots[12]; for (int i = 0; i < 12; ++i) roots[i] = noteName(i);
+        Segmented("root", g.p.scaleRoot, roots, 12);
+        static const char* types[] = {"장조", "단조", "반음계"};
+        Segmented("stype", g.p.scaleType, types, 3, 260);
+    }
+    EndCard(); c.next();
+    // 화음
+    BeginCard("화음", c.width(), px(320), &g.p.harmOn, "자동 하모니");
+    {
+        auto voice = [&](const char* name, AB& on, AI& iv, AF& db, const char* id) {
+            ImGui::PushID(id);
+            ImGui::BeginGroup();
+            bool o = on.load(); if (Toggle("on", &o)) on = o;
+            ImGui::SameLine(0, px(10)); { FontScope f(FB, 14.0f); TextCol(o ? C_TEXT : C_DIM, "%s", name); }
+            ImGui::Dummy(ImVec2(0, px(2)));
+            std::vector<std::string> ivs; for (int i = 0; i < harmIntervalCount(); ++i) ivs.push_back(harmIntervalName(i));
+            int sel = iv.load();
+            if (Combo("##iv", &sel, ivs, px(190))) iv = sel;
+            ImGui::EndGroup();
+            ImGui::SameLine(0, px(16));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(6));
+            Knob("볼륨", db, -30, 0, -6, "%.0f dB");
+            ImGui::PopID();
+        };
+        voice("화음 1", g.p.harm1On, g.p.harm1Interval, g.p.harm1Db, "h1");
+        Separator();
+        voice("화음 2", g.p.harm2On, g.p.harm2Interval, g.p.harm2Db, "h2");
+        FontScope f(F, 12.0f);
+        TextCol(C_FAINT, "'스케일' 화음은 곡 조성 안에서 3도·5도를 골라 자연스럽습니다");
+    }
+    EndCard();
+}
+
+// ====================================================================== 페이지: 녹음
+static void PageRecord(float w, float h) {
+    (void)w;
+    Cols c(2);
+    BeginCard("녹음", c.width(), px(300), nullptr, "믹스 + 보컬 분리 WAV");
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float R = px(46);
+        ImGui::InvisibleButton("recbtn", ImVec2(R * 2, R * 2));
+        const bool hov = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) act::toggleRecord();
+        const ImVec2 cc(p.x + R, p.y + R);
+        dl->AddCircle(cc, R, hov ? C_WHITE : C_FAINT, 64, px(2));
+        if (g.recording) {
+            const float pulse = 0.5f + 0.5f * std::sin((float)act::now() * 4.0f);
+            dl->AddCircle(cc, R + px(4) + pulse * px(4), alpha(C_WHITE, 0.25f * (1 - pulse)), 64, px(2));
+            dl->AddRectFilled(ImVec2(cc.x - px(14), cc.y - px(14)), ImVec2(cc.x + px(14), cc.y + px(14)), C_WHITE, px(4));
+        } else dl->AddCircleFilled(cc, R * 0.55f, C_WHITE, 48);
+        ImGui::SameLine(0, px(24));
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(0, px(10)));
+        { FontScope f(FB, 34.0f); TextCol(g.recording ? C_WHITE : C_FAINT, "%s", fmtTime(g.recSec).c_str()); }
+        { FontScope f(F, 13.0f); TextCol(C_DIM, "%s", g.recording ? "녹음 중 · 다시 누르면 저장" : "누르면 녹음 시작"); }
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, px(14)));
+        bool ar = g.autoRecord; ImGui::BeginGroup();
+        if (Toggle("autorec", &ar)) g.autoRecord = ar;
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "곡을 시작하면 자동 녹음");
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, px(8)));
+        Label("싱크 보정 (목소리가 반주보다 늦게 녹음되는 만큼 반주를 미룸)");
+        float sync = g.p.recSyncMs.load();
+        bool autoSync = sync < 0;
+        ImGui::BeginGroup();
+        if (Toggle("autosync", &autoSync)) g.p.recSyncMs = autoSync ? -1.0f : (float)std::lround(g.st.estLatencyMs);
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, autoSync ? "자동 (%.0f ms)" : "수동", g.st.estLatencyMs);
+        ImGui::EndGroup();
+        if (!autoSync) {
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ImGui::SliderFloat("##sync", &sync, 0, 200, "%.0f ms")) g.p.recSyncMs = sync;
+        }
+    }
+    EndCard(); c.next();
+    BeginCard("녹음 파일", c.width(), std::max(px(300), h - px(6)), nullptr, "Recordings 폴더");
+    {
+        if (Button("폴더 열기", false, 0, 30)) act::openRecFolder();
+        ImGui::SameLine(0, px(8));
+        if (Button("새로고침", false, 0, 30)) act::refreshRecordings();
+        ImGui::Dummy(ImVec2(0, px(6)));
+        ImGui::BeginChild("recs", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+        if (g.recordings.empty()) { FontScope f(F, 13.0f); TextCol(C_FAINT, "아직 녹음이 없습니다"); }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (size_t i = 0; i < g.recordings.size(); ++i) {
+            const RecFile& r = g.recordings[i];
+            ImGui::PushID((int)i);
+            const ImVec2 a = ImGui::GetCursorScreenPos(); const float rw = ImGui::GetContentRegionAvail().x;
+            ImGui::InvisibleButton("##r", ImVec2(rw, px(48)));
+            const bool hov = ImGui::IsItemHovered();
+            if (hov) dl->AddRectFilled(a, ImVec2(a.x + rw, a.y + px(48)), C_CARD2, px(10));
+            DrawIcon(dl, IC_FILE, ImVec2(a.x + px(20), a.y + px(24)), px(9), C_DIM);
+            { FontScope f(F, 13.0f); dl->AddText(ImVec2(a.x + px(40), a.y + px(7)), C_TEXT, r.name.c_str()); }
+            { FontScope f(F, 11.5f); char b[64]; snprintf(b, sizeof b, "%s · %.1f MB", fmtTime(r.seconds).c_str(), r.bytes / 1048576.0);
+              dl->AddText(ImVec2(a.x + px(40), a.y + px(27)), C_DIM, b); }
+            if (hov) {
+                const ImVec2 save = ImGui::GetCursorScreenPos();
+                ImGui::SetCursorScreenPos(ImVec2(a.x + rw - px(40), a.y + px(8)));
+                if (IconButton("pl", IC_PLAY, 32, false, "재생")) act::openRecording(r.path);
+                RestoreCursor(save);
+            }
+            if (hov && ImGui::IsMouseDoubleClicked(0)) act::openRecording(r.path);
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+    }
+    EndCard();
+}
+
+// ====================================================================== 페이지: 프리셋
+static char gPresetName[64] = "";
+static void PagePresets(float w, float h) {
+    (void)w;
+    const int n = act::builtinPresetCount();
+    BeginCard("기본 프리셋", ImGui::GetContentRegionAvail().x, px(262), nullptr, "누르면 바로 적용");
+    {
+        const int cols = 5;
+        const float cw = (ImGui::GetContentRegionAvail().x - px(12) * (cols - 1)) / cols;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (int i = 0; i < n; ++i) {
+            ImGui::PushID(i);
+            const ImVec2 a = ImGui::GetCursorScreenPos();
+            const bool sel = g.currentPreset == act::builtinPresetName(i);
+            if (ImGui::InvisibleButton("##bp", ImVec2(cw, px(88)))) act::builtinPreset(i);
+            const bool hov = ImGui::IsItemHovered();
+            dl->AddRectFilled(a, ImVec2(a.x + cw, a.y + px(88)), sel ? C_WHITE : (hov ? C_CARD2 : C_CARDHOV), px(12));
+            { FontScope f(FB, 15.0f); dl->AddText(ImVec2(a.x + px(14), a.y + px(14)), sel ? C_BLACK : C_TEXT, act::builtinPresetName(i)); }
+            { FontScope f(F, 11.5f);
+              // 설명 줄바꿈
+              dl->AddText(nullptr, 0, ImVec2(a.x + px(14), a.y + px(42)), sel ? C_SELDESC : C_DIM, act::builtinPresetDesc(i), nullptr, cw - px(28)); }
+            ImGui::PopID();
+            if ((i + 1) % cols != 0) ImGui::SameLine(0, px(12)); else ImGui::Dummy(ImVec2(0, px(4)));
+        }
+    }
+    EndCard();
+    ImGui::Dummy(ImVec2(0, px(4)));
+    (void)h;
+    BeginCard("내 프리셋", ImGui::GetContentRegionAvail().x, std::max(px(240), ImGui::GetContentRegionAvail().y - px(4)), nullptr, "보컬·공간·피치 설정 저장");
+    {
+        ImGui::SetNextItemWidth(px(280));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(9)));
+        const bool enter = ImGui::InputTextWithHint("##pname", "새 프리셋 이름", gPresetName, sizeof gPresetName, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleVar();
+        ImGui::SameLine(0, px(8));
+        if ((Button("현재 설정 저장", true, 0, 36) || enter) && gPresetName[0]) { act::savePreset(gPresetName); gPresetName[0] = 0; }
+        ImGui::Dummy(ImVec2(0, px(8)));
+        ImGui::BeginChild("plist", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+        if (g.userPresets.empty()) { FontScope f(F, 13.0f); TextCol(C_FAINT, "저장한 프리셋이 없습니다. 지금 설정에 이름을 붙여 저장해 보세요."); }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        std::string toLoad, toSave, toDel;
+        for (auto& name : g.userPresets) {
+            ImGui::PushID(name.c_str());
+            const ImVec2 a = ImGui::GetCursorScreenPos(); const float rw = ImGui::GetContentRegionAvail().x;
+            ImGui::InvisibleButton("##p", ImVec2(rw, px(46)));
+            const bool hov = ImGui::IsItemHovered(), sel = g.currentPreset == name;
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) toLoad = name;
+            if (sel || hov) dl->AddRectFilled(a, ImVec2(a.x + rw, a.y + px(46)), C_CARD2, px(10));
+            if (sel) dl->AddRectFilled(ImVec2(a.x, a.y + px(12)), ImVec2(a.x + px(3), a.y + px(34)), C_WHITE, px(2));
+            { FontScope f(F, 14.0f); dl->AddText(ImVec2(a.x + px(16), a.y + px(13)), C_TEXT, name.c_str()); }
+            const ImVec2 save = ImGui::GetCursorScreenPos();
+            ImGui::SetCursorScreenPos(ImVec2(a.x + rw - px(250), a.y + px(7)));
+            if (Button("불러오기", true, 76, 32)) toLoad = name;
+            ImGui::SameLine(0, px(6)); if (Button("덮어쓰기", false, 76, 32)) toSave = name;
+            ImGui::SameLine(0, px(6)); if (Button("삭제", false, 64, 32)) toDel = name;
+            RestoreCursor(save);
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        if (!toLoad.empty()) act::loadPreset(toLoad);
+        if (!toSave.empty()) act::savePreset(toSave);
+        if (!toDel.empty()) act::deletePreset(toDel);
+    }
+    EndCard();
+}
+
+// ====================================================================== 페이지: 설정
+// 화면 크기 (UI 배율)
+static const float kUiScales[] = {0.9f, 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f};
+static const int kUiScaleN = 7;
+static void setUiScale(float v) {
+    g.uiScale = std::clamp(v, 0.9f, 2.0f);
+    char b[48]; snprintf(b, sizeof b, "화면 크기 %d%%", (int)std::lround(g.uiScale * 100)); g.notify(b, 1.4);
+}
+static void stepUiScale(int dir) {
+    int cur = 1; float best = 9;
+    for (int i = 0; i < kUiScaleN; ++i) if (std::fabs(g.uiScale - kUiScales[i]) < best) { best = std::fabs(g.uiScale - kUiScales[i]); cur = i; }
+    setUiScale(kUiScales[std::clamp(cur + dir, 0, kUiScaleN - 1)]);
+}
+
+namespace tjm { static void drawTjBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, int bg, bool preview); }   // gui_tj.inl
+static void PageSettings(float w, float h) {
+    (void)w; (void)h;
+    Cols c(2);
+    // 화면 (맨 위: 테마 · 화면 크기)
+    BeginCard("화면", c.width(2), px(240), nullptr, "테마 · 크기");
+    {
+        Label("테마");
+        static const char* themes[] = {"나이트 모드", "라이트 모드", "윈도우 설정 따름"};
+        const int r = Segmented("theme", g.theme, themes, 3, 480, 34);
+        if (r >= 0) g.theme = r;
+        { FontScope f(F, 12.0f); TextCol(C_FAINT, "가사 화면·노래방 모드는 노래방 화면처럼 항상 어둡게 보입니다. 위쪽 해/달 버튼으로도 바꿀 수 있어요."); }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        Label("화면 크기 (글자·버튼 배율)");
+        int cur = 0; for (int i = 0; i < kUiScaleN; ++i) if (std::fabs(g.uiScale - kUiScales[i]) < 0.01f) cur = i;
+        static const char* names[] = {"90%", "100%", "110%", "125%", "150%", "175%", "200%"};
+        const int rs = Segmented("uiscale", cur, names, kUiScaleN, 560, 34);
+        if (rs >= 0 && rs != cur) setUiScale(kUiScales[rs]);
+        { FontScope f(F, 12.0f); TextCol(C_FAINT, "Ctrl + = 크게 · Ctrl + - 작게 · Ctrl + 0 원래대로. 윈도우 디스플레이 배율에 곱해집니다."); }
+    }
+    EndCard(); c.next(2);
+    // 노래방 모드 배경
+    {   // 칸 수·크기를 먼저 정해 카드 높이를 맞춤 (넓은 화면에서 아래가 잘리지 않게)
+    auto& T = g.tj;
+    const int N = 11;
+    const float gap = px(10), innerW = c.width(2) - px(18) * 2;
+    const int cols = std::clamp((int)((innerW + gap) / (px(190) + gap)), 3, N);
+    const int rows = (N + cols - 1) / cols;
+    const float tw = (innerW - gap * (cols - 1)) / cols, th = tw * 9 / 16;
+    const float sy = ImGui::GetStyle().ItemSpacing.y;
+    const bool vidSel = T.bg == 9 || T.bg == 10;
+    const int lines = 1 + (!T.bgImage.empty()) + (!T.bgVideo.empty()) + (vidSel && !g.bgVid.status.empty());
+    const float cardH = px(16) * 2 + px(34) + rows * (th + sy + px(18)) + (rows - 1) * sy + px(6) + sy + 2 * (px(32) + sy) + lines * (px(17) + sy) - px(22);
+    BeginCard("노래방 모드 배경", c.width(2), cardH, nullptr, "그려서 만드는 배경 8가지 · 내 사진 · 내 동영상 · 유튜브 영상");
+    {
+        static const char* names[] = {"기본", "별빛", "레트로 그리드", "보케", "바다", "무대 조명", "벚꽃", "이퀄라이저", "내 사진", "내 동영상", "유튜브 영상"};
+        auto shortName = [](const std::string& p) { const size_t k = p.find_last_of("/\\"); return k == std::string::npos ? p : p.substr(k + 1); };
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (int i = 0; i < N; ++i) {
+            if (i % cols) ImGui::SameLine(0, gap);
+            ImGui::BeginGroup();
+            ImGui::PushID(i);
+            const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + tw, p0.y + th);
+            const bool clicked = ImGui::InvisibleButton("##bg", ImVec2(tw, th));
+            const bool hv = ImGui::IsItemHovered();
+            dl->PushClipRect(p0, p1, true);
+            if (i < 8 || (i == 8 && g.bgImg.tex)) tjm::drawTjBackground(dl, p0, p1, i, true);
+            else {   // 아이콘: 사진 (산 + 해) · 동영상 (필름 + 재생)
+                dl->AddRectFilled(p0, p1, i == 10 ? IM_COL32(30, 18, 22, 255) : IM_COL32(24, 24, 30, 255));
+                const ImVec2 c((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 - th * 0.06f);
+                const ImU32 ic = IM_COL32(200, 200, 210, 255);
+                const float lw = std::max(1.0f, px(1.5f));
+                if (i == 8) {
+                    dl->AddRect(ImVec2(c.x - th * 0.24f, c.y - th * 0.16f), ImVec2(c.x + th * 0.24f, c.y + th * 0.16f), ic, th * 0.04f, 0, lw);
+                    dl->AddTriangleFilled(ImVec2(c.x - th * 0.2f, c.y + th * 0.13f), ImVec2(c.x - th * 0.05f, c.y - th * 0.03f), ImVec2(c.x + th * 0.08f, c.y + th * 0.13f), ic);
+                    dl->AddCircleFilled(ImVec2(c.x + th * 0.12f, c.y - th * 0.06f), th * 0.04f, ic);
+                } else if (i == 9) {
+                    const ImVec2 r0(c.x - th * 0.26f, c.y - th * 0.17f), r1(c.x + th * 0.26f, c.y + th * 0.17f);
+                    dl->AddRect(r0, r1, ic, th * 0.03f, 0, lw);
+                    for (int k = 0; k < 4; ++k) {   // 필름 구멍
+                        const float x = r0.x + (r1.x - r0.x) * (0.14f + k * 0.24f);
+                        dl->AddRectFilled(ImVec2(x - th * 0.022f, r0.y + th * 0.03f), ImVec2(x + th * 0.022f, r0.y + th * 0.06f), ic);
+                        dl->AddRectFilled(ImVec2(x - th * 0.022f, r1.y - th * 0.06f), ImVec2(x + th * 0.022f, r1.y - th * 0.03f), ic);
+                    }
+                    dl->AddTriangleFilled(ImVec2(c.x - th * 0.05f, c.y - th * 0.065f), ImVec2(c.x - th * 0.05f, c.y + th * 0.065f), ImVec2(c.x + th * 0.07f, c.y), ic);
+                } else {
+                    dl->AddRectFilled(ImVec2(c.x - th * 0.22f, c.y - th * 0.15f), ImVec2(c.x + th * 0.22f, c.y + th * 0.15f), IM_COL32(220, 40, 50, 255), th * 0.08f);
+                    dl->AddTriangleFilled(ImVec2(c.x - th * 0.06f, c.y - th * 0.075f), ImVec2(c.x - th * 0.06f, c.y + th * 0.075f), ImVec2(c.x + th * 0.08f, c.y), IM_COL32(255, 255, 255, 255));
+                }
+                FontScope f(F, 11.0f);
+                std::string hint = i == 8 ? "눌러서 사진 고르기" : i == 9 ? (T.bgVideo.empty() ? "눌러서 동영상 고르기" : shortName(T.bgVideo)) : "곡마다 그 곡의 영상";
+                if (i >= 9 && !g.ffmpegFound) hint = "FFmpeg 설치 필요";
+                ImVec2 hs = ImGui::CalcTextSize(hint.c_str());
+                while (hs.x > tw - px(12) && hint.size() > 4) {   // 넘치면 줄임 (UTF-8 글자 단위)
+                    hint.pop_back(); while (!hint.empty() && (hint.back() & 0xC0) == 0x80) hint.pop_back();
+                    if (!hint.empty() && (unsigned char)hint.back() >= 0xC0) hint.pop_back();
+                    hs = ImGui::CalcTextSize((hint + "…").c_str());
+                    if (hs.x <= tw - px(12)) { hint += "…"; break; }
+                }
+                dl->AddText(ImVec2((p0.x + p1.x - hs.x) / 2, p1.y - hs.y - th * 0.08f), (i >= 9 && !g.ffmpegFound) ? IM_COL32(240, 190, 110, 255) : IM_COL32(170, 170, 180, 255), hint.c_str());
+            }
+            dl->PopClipRect();
+            const bool sel = T.bg == i;
+            dl->AddRect(p0, p1, sel ? C_WHITE : (hv ? C_DIM : C_LINE), px(8), 0, sel ? px(2.5f) : px(1));
+            if (sel) { const ImVec2 cc(p1.x - px(12), p0.y + px(12)); dl->AddCircleFilled(cc, px(8), C_WHITE); dl->AddLine(ImVec2(cc.x - px(4), cc.y), ImVec2(cc.x - px(1), cc.y + px(3)), C_BLACK, px(1.8f)); dl->AddLine(ImVec2(cc.x - px(1), cc.y + px(3)), ImVec2(cc.x + px(4), cc.y - px(3)), C_BLACK, px(1.8f)); }
+            if (clicked) {
+                if (i == 8 && !g.bgImg.tex) { if (act::pickTjBgImage()) T.bg = 8; }
+                else if (i == 9 && T.bgVideo.empty()) { if (act::pickTjBgVideo()) T.bg = 9; }
+                else T.bg = i;
+                if (i >= 9 && T.bg == i && !g.ffmpegFound) g.notify("동영상 배경은 FFmpeg가 있어야 재생돼요 · 아래 'FFmpeg 설치'를 눌러 주세요", 5);
+            }
+            if (hv && i == 7) ImGui::SetTooltip("노래 소리 크기에 맞춰 막대가 튑니다");
+            if (hv && i == 10) ImGui::SetTooltip("유튜브에서 받은 곡의 영상을 노래에 맞춰 틉니다 (소리 없음).\n이 배경일 때만 영상을 함께 받고, 예전에 받은 곡은 노래방 모드에서 영상만 따로 받아요.");
+            { FontScope f(F, 12.0f); const ImVec2 ls = ImGui::CalcTextSize(names[i]); ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (tw - ls.x) / 2); TextCol(sel ? C_TEXT : C_DIM, "%s", names[i]); }
+            ImGui::PopID();
+            ImGui::EndGroup();
+        }
+        ImGui::Dummy(ImVec2(0, px(6)));
+        if (Button("사진 바꾸기…", false, 0, 32)) { if (act::pickTjBgImage()) T.bg = 8; }
+        ImGui::SameLine(0, px(8));
+        if (Button("동영상 바꾸기…", false, 0, 32)) { if (act::pickTjBgVideo()) T.bg = 9; }
+        ImGui::SameLine(0, px(18));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(6));
+        TextCol(C_DIM, "사진·영상 어둡게"); ImGui::SameLine(0, px(10));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(4));
+        float dim = T.bgDim * 100; ImGui::SetNextItemWidth(px(200));
+        if (ImGui::SliderFloat("##bgdim", &dim, 0, 80, "%.0f%%")) T.bgDim = dim / 100;
+        // FFmpeg (동영상 배경용 영상 코덱)
+        if (g.ffmpegFound && !g.ffBusy) {
+            ImGui::Dummy(ImVec2(0, px(32)));
+            ImGui::SameLine(0, 0);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(7));
+            const ImVec2 cp = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(cp.x + px(5), cp.y + px(9)), px(4), IM_COL32(90, 210, 130, 255));
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(16));
+            TextCol(C_DIM, "FFmpeg 설치됨 · 동영상은 FFmpeg로 풀어 재생해서 윈도우 코덱이 없어도 돼요");
+        } else {
+            if (g.ffBusy) { ImGui::BeginDisabled(); Button("설치 중…", false, 0, 32); ImGui::EndDisabled(); }
+            else if (Button("FFmpeg 설치 (약 100MB)", true, 0, 32)) act::installFfmpeg();
+            ImGui::SameLine(0, px(14));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(7));
+            TextCol(g.ffBusy ? C_TEXT : C_DIM, "%s", g.ffBusy ? g.ffMsg.c_str() : (!g.ffMsg.empty() ? g.ffMsg.c_str() : "내 동영상·유튜브 영상 배경에 필요한 영상 코덱 (FFmpeg, GPL)"));
+        }
+        FontScope f(F, 12.0f);
+        if (!T.bgImage.empty()) TextCol(C_FAINT, "사진: %s", shortName(T.bgImage).c_str());
+        if (!T.bgVideo.empty()) TextCol(C_FAINT, "동영상: %s", shortName(T.bgVideo).c_str());
+        if (vidSel && !g.bgVid.status.empty()) TextCol(C_DIM, "영상 상태: %s", g.bgVid.status.c_str());
+        TextCol(C_FAINT, "노래방 모드에서 V 키로 배경을 차례로 바꿀 수 있어요. 고르지 않은 사진·동영상은 건너뜁니다.");
+    }
+    EndCard(); c.next(2);
+    }
+    BeginCard("오디오 장치", c.width(), px(360), nullptr, "마이크 → 헤드폰");
+    {
+        const float cw = ImGui::GetContentRegionAvail().x;
+        Label("마이크 (입력)"); Combo("##in", &g.selIn, g.inDevs, cw);
+        ImGui::Dummy(ImVec2(0, px(4)));
+        Label("출력 (유선 헤드폰 권장)"); Combo("##out", &g.selOut, g.outDevs, cw);
+        ImGui::Dummy(ImVec2(0, px(6)));
+        Label("모드");
+        static const char* modes[] = {"독점 · 최저 지연", "공유 · 다른 앱과 함께"};
+        const int m = Segmented("mode", g.wantExclusive ? 0 : 1, modes, 2);
+        if (m >= 0) g.wantExclusive = m == 0;
+        if (Button("적용", true, 90, 34)) act::applyDevices();
+        ImGui::SameLine(0, px(14));
+        ImGui::BeginGroup();
+        FontScope f(F, 12.5f);
+        if (g.st.deviceOk) {
+            TextCol(C_TEXT, "%s · %u Hz · 처리 단위 %u (%.2f ms)", g.st.modeText.c_str(), g.st.sr, g.st.block, g.st.block * 1000.0 / std::max(1u, g.st.sr));
+            TextCol(C_DIM, "추정 왕복 지연 ≤ %.1f ms", g.st.estLatencyMs);
+        } else TextCol(C_TEXT, g.st.deviceLost ? "장치가 끊겼습니다. 다시 적용하세요." : "장치를 열지 못했습니다");
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, px(8)));
+        FontScope f2(F, 12.0f);
+        TextCol(C_FAINT, "독점 모드에서는 다른 앱 소리가 이 출력으로 나오지 않습니다.");
+        TextCol(C_FAINT, "윈도우 마이크 속성의 '이 장치로 듣기'는 꺼 주세요.");
+    }
+    EndCard(); c.next();
+    BeginCard("두 번째 출력", c.width(), px(360), &g.p.out2On, "스피커 · 방송 · 녹화");
+    {
+        const float cw = ImGui::GetContentRegionAvail().x;
+        Label("장치 (예: 거실 스피커, VB-Cable, OBS용 가상 장치)");
+        Combo("##out2", &g.selOut2, g.outDevs, cw);
+        ImGui::Dummy(ImVec2(0, px(6)));
+        Label("보낼 소리");
+        static const char* src[] = {"전체 믹스", "목소리만", "반주만"};
+        Segmented("o2src", g.p.out2Source, src, 3);
+        Knob("볼륨", g.p.out2Db, -40, 6, 0, "%+.0f dB");
+        ImGui::SameLine(0, px(16));
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(0, px(6)));
+        if (Button("적용", true, 90, 34)) act::applyOut2();
+        FontScope f(F, 12.0f);
+        if (g.p.out2On.load()) {
+            if (g.st.out2Ok) TextCol(C_DIM, "%s · 버퍼 %.0f ms · 끊김 %u", g.st.out2Name.c_str(), g.st.out2FillMs, g.st.out2Underruns);
+            else TextCol(C_TEXT, "켜져 있지만 장치가 열리지 않았습니다");
+        } else TextCol(C_FAINT, "꺼짐");
+        ImGui::EndGroup();
+        FontScope f2(F, 12.0f);
+        TextCol(C_FAINT, "첫 번째 출력(헤드폰)의 지연에는 영향을 주지 않습니다.");
+    }
+    EndCard(); c.next();
+    BeginCard("유튜브 도구", c.width(), px(356), nullptr, "yt-dlp + Deno");
+    {
+        FontScope f(F, 13.0f);
+        auto row = [&](const char* n, bool ok) {
+            ImDrawList* dl = ImGui::GetWindowDrawList(); const ImVec2 p = ImGui::GetCursorScreenPos();
+            if (ok) dl->AddCircleFilled(ImVec2(p.x + px(6), p.y + px(9)), px(4), C_WHITE); else dl->AddCircle(ImVec2(p.x + px(6), p.y + px(9)), px(4), C_DIM, 0, px(1.5f));
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(18)); TextCol(ok ? C_TEXT : C_DIM, "%s  %s", n, ok ? "준비됨" : "없음");
+        };
+        row("yt-dlp", g.ytdlpFound); row("Deno (유튜브 해석용)", g.denoFound);
+        ImGui::Dummy(ImVec2(0, px(6)));
+        if (Button(g.toolsBusy ? "설치 중…" : (g.ytdlpFound && g.denoFound ? "최신 버전으로 업데이트" : "도구 설치"), true, 0, 34) && !g.toolsBusy) act::installTools();
+        ImGui::SameLine(0, px(8));
+        if (Button("캐시 폴더", false, 0, 34)) act::openCacheFolder();
+        FontScope f2(F, 12.0f);
+        if (!g.toolsMsg.empty()) TextCol(C_DIM, "%s", g.toolsMsg.c_str());
+        TextCol(C_FAINT, "공식 GitHub 릴리스에서 받아 tools 폴더에 둡니다. 개인 연습 용도로 사용하세요.");
+    }
+    EndCard(); c.next();
+    BeginCard("단축키", c.width(), px(412), nullptr, nullptr);
+    {
+        FontScope f(F, 13.0f);
+        const char* keys[][2] = {{"K", "VOICE EFFECT APPLY 켜기/끄기"}, {"F1", "도움말"}, {"Space", "재생 / 일시정지"}, {"← →", "5초 이동"}, {"R", "녹음 시작/정지"}, {"B", "바이패스"},
+                                 {"M", "음소거"}, {"N", "다음 곡"}, {"T", "탭 싱크 (처음 틀 때는 첫 소절)"}, {"[  ]", "가사 싱크 ∓0.1초"}, {"Ctrl + 1~7", "페이지 이동"},
+                                 {"F11", "노래방 모드 (Esc 나가기, ↑↓ 키)"}, {"E", "가사 편집"}, {"G", "음정 그래프 켜기/끄기"},
+                                 {"S", "노래방 모드 실시간 채점"}, {"V", "노래방 모드 배경 바꾸기"}, {"J", "간주 점프"}, {",  .", "한 소절 뒤로 / 앞으로"}, {"-  =", "노래방 모드 가사 크기 (채점 꺼짐)"},
+                                 {"L", "싱크 가사 보이기/숨기기 (기본·노래방 모드 따로)"}, {"Y", "가사 화면에 유튜브 영상 (기본 모드)"},
+                                 {"Ctrl + = / -", "화면 크기 크게 / 작게 (Ctrl+0 원래대로)"}};
+        const int n = (int)(sizeof keys / sizeof keys[0]), half = (n + 1) / 2;
+        const float x0 = ImGui::GetCursorPosX(), colW = (ImGui::GetContentRegionAvail().x) / 2, y0 = ImGui::GetCursorPosY();
+        for (int i = 0; i < n; ++i) {   // 두 칸으로
+            const float cx = x0 + (i < half ? 0 : colW);
+            if (i == half) ImGui::SetCursorPosY(y0);
+            ImGui::SetCursorPosX(cx); TextCol(C_TEXT, "%s", keys[i][0]);
+            ImGui::SameLine(cx + px(84)); TextCol(C_DIM, "%s", keys[i][1]);
+        }
+    }
+    EndCard(); c.next();
+    // 가사 표시
+    BeginCard("가사 표시", c.width(2), px(436), nullptr, "노래방 가사 모양");
+    {
+        auto& L = g.lyrics;
+        const float colW = (ImGui::GetContentRegionAvail().x - px(24)) * 0.42f;
+        ImGui::BeginGroup();
+        Label("스타일");
+        static const char* styles[] = {"TJ 스타일", "KY 스타일", "모던"};
+        const int r = Segmented("lystyle", L.style, styles, 3, colW / S);
+        if (r >= 0 && r != L.style) { L.style = r; L.customColors = false; }
+        ImGui::PushItemWidth(colW);
+        bool ruby = L.rubyOn; if (Toggle("ruby", &ruby)) L.rubyOn = ruby;
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "일본어 가사 아래에 한글 독음");
+        bool furi = L.furiOn; if (Toggle("furi", &furi)) L.furiOn = furi;
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "한자 위에 후리가나");
+        bool intro = L.introOn; if (Toggle("intro", &intro)) L.introOn = intro;
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "첫 소절 전에 곡 제목 표시");
+        bool onl = L.autoOnline; if (Toggle("autoonline", &onl)) L.autoOnline = onl;
+        ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "곡을 틀 때 온라인에서 가사 자동으로 찾기");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("LRCLIB 공개 가사 데이터베이스와 유튜브 자막에서 가사를 찾습니다 (곡 제목·가수·길이를 보냄)\n끄면 저장된 가사·같은 이름의 .lrc 파일만 쓰고, 가사 검색은 직접 눌러야 해요");
+        ImGui::Dummy(ImVec2(0, px(2)));
+        Label("가사 크기");
+        float sc = L.scale * 100; ImGui::SetNextItemWidth(colW);
+        if (ImGui::SliderFloat("##lysc", &sc, 60, 160, "%.0f%%")) L.scale = sc / 100;
+        Label("노래방 모드 가사 크기 (실시간 채점 꺼짐)");
+        float tk = g.tj.bigLyrics; ImGui::SetNextItemWidth(colW);
+        if (ImGui::SliderFloat("##tjbig", &tk, 1.0f, 1.5f, "×%.2f")) g.tj.bigLyrics = std::clamp(std::round(tk * 20.0f) / 20.0f, 1.0f, 1.5f);
+        ImGui::SetItemTooltip("×1.00 = 실시간 채점을 켰을 때와 같은 크기. 노래방 모드에서 - / = 키로도 바꿀 수 있어요.");
+        ImGui::PopItemWidth();
+        ImGui::EndGroup();
+        ImGui::SameLine(0, px(24));
+        ImGui::BeginGroup();
+        const LyPalette p = currentPalette();
+        if (L.style != 2) {
+            Label("색 (누르면 바꿀 수 있어요)");
+            ImU32 cols[4] = {p.fillA, p.lineA, p.fillB, p.lineB};
+            static const char* names[] = {"부를 글자", "테두리", "부른 글자", "테두리"};
+            for (int i = 0; i < 4; ++i) {
+                ImGui::PushID(i);
+                ImVec4 v = ImGui::ColorConvertU32ToFloat4(cols[i]);
+                if (ImGui::ColorEdit3("##c", &v.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+                    if (!L.customColors) { L.colors[0] = p.fillA; L.colors[1] = p.lineA; L.colors[2] = p.fillB; L.colors[3] = p.lineB; }
+                    L.customColors = true; L.colors[i] = ImGui::ColorConvertFloat4ToU32(v);
+                }
+                ImGui::SameLine(0, px(6)); { FontScope f(F, 12.0f); TextCol(C_DIM, "%s", names[i]); }
+                if (i % 2 == 0) ImGui::SameLine(0, px(18));
+                ImGui::PopID();
+            }
+            if (L.customColors && Button("스타일 기본색", false, 0, 28)) L.customColors = false;
+        }
+        // 미리보기
+        const float pw = ImGui::GetContentRegionAvail().x, ph = px(150);
+        const ImVec2 o = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImU32 t0 = IM_COL32(14, 14, 16, 255), t1 = t0;
+        if (L.style == 0) { t0 = IM_COL32(12, 20, 52, 255); t1 = IM_COL32(2, 4, 14, 255); } else if (L.style == 1) { t0 = IM_COL32(26, 22, 30, 255); t1 = IM_COL32(4, 3, 6, 255); }
+        dl->AddRectFilledMultiColor(o, ImVec2(o.x + pw, o.y + ph), t0, t0, t1, t1);
+        static LyLine demo;
+        if (demo.ruby.empty()) {  // 미리보기용 예시 (일반 단어)
+            demo.text = "今日も きっと"; demo.japanese = true;
+            demo.ruby = {{"今日も", "쿄우모"}, {" ", ""}, {"きっと", "킷토"}};
+            demo.t = 0; demo.wipeEnd = 2; demo.words = {{0, 2, "今日も きっと"}};
+            demo.furi = {{0, 6, "きょう"}};
+        }
+        const double ph01 = std::fmod(act::now() * 0.5, 1.4);
+        DrawKaraokeLine(dl, demo, ph01 * 2.0, o.x + px(16), o.y + px(12), 0.0f, px(34) * L.scale, pw - px(32), p, false, 1.0f);
+        ImGui::Dummy(ImVec2(pw, ph));
+        ImGui::EndGroup();
+    }
+    EndCard();
+}
+
+
+// ====================================================================== 루트
+
+// 테마 적용: 색 변수 + ImGui 기본 색
+static void applyTheme(bool light) {
+    gLightNow = light;
+    if (light) {
+        C_BG = IM_COL32(244, 244, 247, 255); C_SIDE = IM_COL32(236, 236, 240, 255); C_CARD = IM_COL32(255, 255, 255, 255); C_CARD2 = IM_COL32(236, 236, 241, 255);
+        C_LINE = IM_COL32(218, 218, 224, 255); C_FAINT = IM_COL32(160, 160, 168, 255); C_DIM = IM_COL32(104, 104, 112, 255); C_TEXT = IM_COL32(28, 28, 32, 255);
+        C_WHITE = IM_COL32(24, 24, 28, 255); C_BLACK = IM_COL32(255, 255, 255, 255); C_HOVSTRONG = IM_COL32(64, 64, 72, 255); C_CARDHOV = IM_COL32(244, 244, 247, 255);
+        C_POPUP = IM_COL32(252, 252, 253, 254); C_SCREEN = IM_COL32(240, 240, 244, 255); C_GRID = IM_COL32(20, 20, 30, 255);
+        C_SELROW = IM_COL32(226, 234, 252, 255); C_SELLINE = IM_COL32(90, 130, 230, 170); C_SELDESC = IM_COL32(200, 200, 208, 255);
+    } else {
+        C_BG = IM_COL32(10, 10, 11, 255); C_SIDE = IM_COL32(15, 15, 17, 255); C_CARD = IM_COL32(21, 21, 23, 255); C_CARD2 = IM_COL32(30, 30, 33, 255);
+        C_LINE = IM_COL32(40, 40, 44, 255); C_FAINT = IM_COL32(70, 70, 76, 255); C_DIM = IM_COL32(142, 142, 148, 255); C_TEXT = IM_COL32(236, 236, 238, 255);
+        C_WHITE = IM_COL32(255, 255, 255, 255); C_BLACK = IM_COL32(10, 10, 11, 255); C_HOVSTRONG = IM_COL32(225, 225, 228, 255); C_CARDHOV = IM_COL32(27, 27, 30, 255);
+        C_POPUP = IM_COL32(18, 18, 20, 252); C_SCREEN = IM_COL32(14, 14, 16, 255); C_GRID = IM_COL32(255, 255, 255, 255);
+        C_SELROW = IM_COL32(36, 40, 58, 255); C_SELLINE = IM_COL32(90, 120, 200, 140); C_SELDESC = IM_COL32(60, 60, 64, 255);
+    }
+    ImGuiStyle& st = ImGui::GetStyle();
+    ImVec4* c = st.Colors;
+    auto C = [](ImU32 u) { return ImGui::ColorConvertU32ToFloat4(u); };
+    auto mix = [](ImU32 a, ImU32 b, float t) {   // a→b 사이 색
+        const ImVec4 x = ImGui::ColorConvertU32ToFloat4(a), y = ImGui::ColorConvertU32ToFloat4(b);
+        return ImVec4(x.x + (y.x - x.x) * t, x.y + (y.y - x.y) * t, x.z + (y.z - x.z) * t, 1.0f);
+    };
+    c[ImGuiCol_Text] = C(C_TEXT); c[ImGuiCol_TextDisabled] = C(C_FAINT);
+    c[ImGuiCol_WindowBg] = C(C_BG); c[ImGuiCol_ChildBg] = C(IM_COL32(0, 0, 0, 0)); c[ImGuiCol_PopupBg] = C(C_POPUP);
+    c[ImGuiCol_Border] = C(C_LINE);
+    c[ImGuiCol_FrameBg] = C(C_CARD2); c[ImGuiCol_FrameBgHovered] = mix(C_CARD2, C_TEXT, 0.06f); c[ImGuiCol_FrameBgActive] = mix(C_CARD2, C_TEXT, 0.1f);
+    c[ImGuiCol_SliderGrab] = C(C_WHITE); c[ImGuiCol_SliderGrabActive] = C(C_DIM);
+    c[ImGuiCol_Button] = C(C_CARD2); c[ImGuiCol_ButtonHovered] = mix(C_CARD2, C_TEXT, 0.08f); c[ImGuiCol_ButtonActive] = C(C_FAINT);
+    c[ImGuiCol_Header] = mix(C_CARD2, C_TEXT, 0.08f); c[ImGuiCol_HeaderHovered] = mix(C_CARD2, C_TEXT, 0.12f); c[ImGuiCol_HeaderActive] = C(C_FAINT);
+    c[ImGuiCol_ScrollbarBg] = C(IM_COL32(0, 0, 0, 0)); c[ImGuiCol_ScrollbarGrab] = C(C_LINE); c[ImGuiCol_ScrollbarGrabHovered] = C(C_FAINT); c[ImGuiCol_ScrollbarGrabActive] = C(C_DIM);
+    c[ImGuiCol_CheckMark] = C(C_WHITE);
+    c[ImGuiCol_TextSelectedBg] = light ? C(IM_COL32(60, 120, 255, 70)) : C(IM_COL32(255, 255, 255, 60));
+    c[ImGuiCol_NavCursor] = light ? C(IM_COL32(40, 40, 60, 120)) : C(IM_COL32(255, 255, 255, 120));
+    c[ImGuiCol_ModalWindowDimBg] = light ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f);
+}
+// 이번 프레임에 쓸 테마: 노래방 모드는 항상 어둡게, 그 밖에는 설정(나이트/라이트/시스템)
+static void updateTheme() {
+    const bool light = !g.tj.on && (g.theme == 1 || (g.theme == 2 && act::systemLightTheme()));
+    if (light != gLightNow) { applyTheme(light); act::themeChanged(light); }
+}
+
+void guiSetup(ImFont* regular, ImFont* bold, ImFont* japanese, float dpiScale) {
+    F = regular; FB = bold; FJ = japanese; S = dpiScale;
+    ImGuiStyle& st = ImGui::GetStyle();
+    st = ImGuiStyle();
+    ImGui::StyleColorsDark(&st);
+    st.WindowPadding = ImVec2(0, 0);
+    st.FramePadding = ImVec2(px(10), px(7));
+    st.ItemSpacing = ImVec2(px(8), px(8));
+    st.FrameRounding = px(9); st.PopupRounding = px(10); st.GrabRounding = px(9); st.ScrollbarRounding = px(9);
+    st.ChildRounding = px(14); st.WindowRounding = 0;
+    st.ScrollbarSize = px(10); st.GrabMinSize = px(14);
+    st.WindowBorderSize = 0; st.ChildBorderSize = 0; st.PopupBorderSize = px(1); st.FrameBorderSize = 0;
+    st.FontSizeBase = 14.5f * S;
+    applyTheme(gLightNow);
+}
+
+// ---------------------------------------------------------------- 간주 점프 · 한 소절 점프
+static void jumpNotice(const std::string& m) { g.notify(m, 1.6); }   // 노래방 모드에서는 작은 알림으로 그림
+// 싱크 가사의 (곡 시각 기준) 줄 시작들 — 빈 줄 제외
+static void lyricStarts(std::vector<double>& st, std::vector<double>& en) {
+    st.clear(); en.clear();
+    auto Ld = g.lyrics.data;
+    if (!Ld || !Ld->synced) return;
+    for (auto& l : Ld->lines) if (!l.text.empty()) {
+        double e = std::max(l.wipeEnd, l.t);
+        // 글자 싱크 줄의 마지막 글자 끝은 다음 줄 시작까지 늘어나 있으므로, 끝을 따로 정하지 않았다면 마지막 글자 시작 + 2초까지만 부르는 중으로 봄
+        if (l.realWords && !l.words.empty() && l.userEnd <= l.t + 0.05) e = std::min(e, l.words.back().t + 2.0);
+        st.push_back(l.t + g.lyrics.offset); en.push_back(e + g.lyrics.offset);
+    }
+}
+// 간주(전주·간주·후주) 건너뛰기: 다음 가사 3초 전으로. 노래하는 중에는 동작하지 않음 (반주기처럼)
+static void jumpInterlude() {
+    if (!g.song.loaded) return;
+    std::vector<double> st, en; lyricStarts(st, en);
+    if (st.empty()) { jumpNotice("싱크된 가사가 있어야 간주를 찾을 수 있어요"); return; }
+    const double pos = g.song.posSec;
+    int prev = -1; while (prev + 1 < (int)st.size() && st[prev + 1] <= pos + 0.05) ++prev;
+    const bool singing = prev >= 0 && pos < en[prev] - 0.2;
+    if (prev + 1 < (int)st.size()) {
+        const double target = st[prev + 1] - 3.0;
+        if (!singing && target - pos > 1.5) { act::seek(target); jumpNotice("간주 점프"); return; }
+        jumpNotice(singing ? "간주 중에만 건너뛸 수 있어요" : "곧 가사가 나와요");
+        return;
+    }
+    // 마지막 줄 뒤 = 후주 → 곡 끝으로
+    if (!singing && g.song.lenSec - pos > 3.0) { act::seek(g.song.lenSec - 1.5); jumpNotice("후주 점프"); return; }
+    jumpNotice(singing ? "간주 중에만 건너뛸 수 있어요" : "곡이 곧 끝나요");
+}
+// 한 소절(가사 한 줄) 앞으로/뒤로. 싱크 가사가 없으면 박자로 4박(한 마디), 그것도 없으면 5초
+static void jumpBar(int dir) {
+    if (!g.song.loaded) return;
+    std::vector<double> st, en; lyricStarts(st, en);
+    const double pos = g.song.posSec, lead = 0.4;
+    if (!st.empty()) {
+        int cur = -1; while (cur + 1 < (int)st.size() && st[cur + 1] - lead <= pos + 0.05) ++cur;
+        int to;
+        if (dir > 0) to = cur + 1;
+        else to = (cur >= 0 && pos - (st[cur] - lead) > 1.2) ? cur : cur - 1;   // 줄 처음에서 조금 지났으면 그 줄 처음으로
+        if (dir > 0 && to >= (int)st.size()) { jumpNotice("마지막 소절이에요"); return; }
+        if (to < 0) { act::seek(0); jumpNotice("◀ 처음으로"); return; }
+        act::seek(std::max(0.0, st[to] - lead));
+        jumpNotice(dir > 0 ? "한 소절 ▶" : "◀ 한 소절");
+        return;
+    }
+    const double bar = g.song.analyzed && g.song.bpm > 30 ? 240.0 / g.song.bpm : 5.0;
+    act::seek(std::max(0.0, pos + dir * bar));
+    jumpNotice(dir > 0 ? "한 소절 ▶" : "◀ 한 소절");
+}
+
+// 노래방 모드(채점 꺼짐) 가사 크기 ×1.0~×1.5
+static void tjLyricsSize(float d) {
+    if (g.tj.liveScore) { jumpNotice("채점을 끄면 가사 크기를 바꿀 수 있어요"); return; }
+    g.tj.bigLyrics = std::clamp(std::round((g.tj.bigLyrics + d) * 20.0f) / 20.0f, 1.0f, 1.5f);
+    char b[48]; snprintf(b, sizeof b, "가사 크기 ×%.2f", g.tj.bigLyrics); jumpNotice(b);
+}
+
+static void toggleTjLiveScore() {
+    g.tj.liveScore = !g.tj.liveScore;
+    g.notify(g.tj.liveScore ? "노래방 모드 실시간 채점 켜짐 (S)" : "노래방 모드 실시간 채점 꺼짐 (S)", 1.6);
+}
+
+static void Shortcuts() {
+    if (lyed::open || g.yts.open || lyexp::open) return;   // 가사 편집 중에는 편집기가 키를 씀
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || g.lyrics.showSearch) return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) act::togglePlay();
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) act::seek(g.song.posSec - 5);
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) act::seek(g.song.posSec + 5);
+    if (ImGui::IsKeyPressed(ImGuiKey_R, false) && !io.KeyCtrl) act::toggleRecord();
+    if (ImGui::IsKeyPressed(ImGuiKey_B, false)) g.p.bypass = !g.p.bypass.load();
+    if (ImGui::IsKeyPressed(ImGuiKey_M, false)) g.p.mute = !g.p.mute.load();
+    if (ImGui::IsKeyPressed(ImGuiKey_N, false)) act::nextSong();
+    if (ImGui::IsKeyPressed(ImGuiKey_T, false)) act::lyricsTap();
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) act::lyricsOffset(io.KeyShift ? -0.5 : -0.1);
+    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) act::lyricsOffset(io.KeyShift ? 0.5 : 0.1);
+    if (io.KeyCtrl) for (int i = 0; i < 7; ++i) if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false)) gPage = i;
+    if (!g.tj.on && ImGui::IsKeyPressed(ImGuiKey_F11, false)) act::setTjMode(true);
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) { if (g.tj.on) act::setTjMode(false); gPage = 7; }
+    if (ImGui::IsKeyPressed(ImGuiKey_E, false) && !io.KeyCtrl && g.song.loaded) lyed::openEditor();
+    if (!g.tj.on && ImGui::IsKeyPressed(ImGuiKey_G, false) && !io.KeyCtrl) g.pitchGraphOn = !g.pitchGraphOn;
+    if (ImGui::IsKeyPressed(ImGuiKey_S, false) && !io.KeyCtrl) toggleTjLiveScore();
+    if (ImGui::IsKeyPressed(ImGuiKey_J, false) && !io.KeyCtrl) jumpInterlude();
+    if (ImGui::IsKeyPressed(ImGuiKey_K, false) && !io.KeyCtrl) act::setKaraoke(!g.karaoke);
+    if (g.lyrics.guide.active && !g.lyrics.busy && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) act::lyricsSyncConfirm();
+    if (ImGui::IsKeyPressed(ImGuiKey_L, false) && !io.KeyCtrl) {   // 싱크 가사 보이기/숨기기 (기본·노래방 모드 모드 따로)
+        bool& v = g.tj.on ? g.tj.lyricsOn : g.kLyrics;
+        v = !v;
+        const std::string m = std::string(g.tj.on ? "노래방 모드 " : "") + (v ? "싱크 가사 보이기" : "싱크 가사 숨기기");
+        if (g.tj.on) jumpNotice(m); else g.notify(m, 1.6);
+    }
+    if (!g.tj.on && ImGui::IsKeyPressed(ImGuiKey_Y, false) && !io.KeyCtrl) {
+        g.kVideo = !g.kVideo;
+        g.notify(g.kVideo ? (g.ffmpegFound ? "가사 화면에 유튜브 영상 켜기" : "유튜브 영상 켜기 · 재생하려면 FFmpeg를 설치해 주세요") : "유튜브 영상 끄기", 2.0);
+    }
+    if (g.tj.on && ImGui::IsKeyPressed(ImGuiKey_V, false) && !io.KeyCtrl) {   // 노래방 모드 배경 차례로 (고르지 않은 사진·동영상은 건너뜀)
+        static const char* bgNames[] = {"기본", "별빛", "레트로 그리드", "보케", "바다", "무대 조명", "벚꽃", "이퀄라이저", "내 사진", "내 동영상", "유튜브 영상"};
+        int b = g.tj.bg;
+        for (int k = 0; k < 11; ++k) {
+            b = (b + 1) % 11;
+            if ((b == 8 && g.tj.bgImage.empty()) || (b == 9 && g.tj.bgVideo.empty()) || (b >= 9 && !g.ffmpegFound)) continue;
+            break;
+        }
+        g.tj.bg = b; jumpNotice(std::string("배경: ") + bgNames[b]);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Period) && !io.KeyCtrl) jumpBar(+1);
+    if (ImGui::IsKeyPressed(ImGuiKey_Comma) && !io.KeyCtrl) jumpBar(-1);
+    if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))) stepUiScale(+1);
+    if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false))) stepUiScale(-1);
+    if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false))) setUiScale(1.0f);
+    if (g.tj.on && !io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd))) tjLyricsSize(+0.05f);
+    if (g.tj.on && !io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract))) tjLyricsSize(-0.05f);
+}
+
+void guiSetPage(int p) { gPage = p; }
+#include "gui_help.inl"
+void guiHelpTest(int jump, const char* q) { help::jumpTo = jump; snprintf(help::query, sizeof help::query, "%s", q); }
+
+static void DrawDropOverlay();
+static void MetaEditPopup();
+#include "gui_tj.inl"
+void guiOpenLyricsEditor() { lyed::openEditor(); }
+void guiEditorTestFuriPick(int run) { lyed::testFuriPick = run; }
+void guiEditorTestSplit(bool chars) { lyed::makeUnits(lyed::sel, chars); lyed::utap = 2; }
+void guiEditorTestK(int presses, double step) {
+    for (int k = 0; k < presses; ++k) { lyed::kTap(); g.song.posSec += step; }
+    for (int li = 0; li < 2 && li < (int)lyed::lines.size(); ++li) {
+        const auto& e = lyed::lines[li];
+        printf("line %d t=%.2f end=%.2f units:", li, e.t, e.end);
+        for (auto& u : e.units) { printf(" [%s|%.2f|%d:", u.text.c_str(), u.t, u.morae); for (auto& m : u.moraKana) printf("%s,", m.c_str()); printf("]"); }
+        printf("\n");
+    }
+    printf("sel=%d kLine=%d kUnit=%d kMora=%d\n", lyed::sel, lyed::kLine, lyed::kUnit, lyed::kMora);
+}
+void guiEditorTestPron(int unit) { using namespace lyed; uSelLine = sel; uSelA = uSelB = unit; pronFocus = true; showDetail = true; }
+void guiEditorTestAllUnits() { lyed::makeUnitsAll(true); }
+void guiEditorPronState() {
+    using namespace lyed;
+    printf("sel=%d uSel=%d", sel, uSelA);
+    for (int i = 0; i < (int)lines.size(); ++i) { printf(" | L%d:", i); for (auto& u : lines[i].units) printf("[%s=%s]", u.text.c_str(), u.pron.c_str()); }
+    printf("\n");
+}
+void guiEditorTestMerge() {
+    using namespace lyed;
+    makeUnits(sel, true);
+    auto& e = lines[sel];
+    printf("units:"); for (auto& u : e.units) printf(" [%s]", u.text.c_str()); printf("\n");
+    mergeUnits(sel, 0, 1);
+    e.units[0].pron = "시스터즈 노이즈";
+    uSelLine = sel; uSelA = uSelB = 0;
+    computeMorae(e);
+    printf("merged:"); for (auto& u : e.units) printf(" [%s|%d]", u.text.c_str(), u.morae); printf("\n");
+}
+void guiOpenMetaEditor(int queueId) { metaed::openFor(queueId); }
+int guiMetaEditingId() { return metaed::id; }
+void guiMetaTestSearch() { metaed::searchOpen = true; snprintf(metaed::tq, sizeof metaed::tq, "%s %s", metaed::artist, metaed::title); }
+void guiOpenExport() { lyed::open = false; lyexp::begin(g.lyrics.data, g.lyrics.offset, false); }
+void guiCloseLyricsEditor() { lyed::open = false; lyed::tap = false; lyexp::open = false; if (metaed::id >= 0) metaed::wantClose = true; }
+
+static void MetaEditPopup() {
+    using namespace metaed;
+    if (wantOpen) { ImGui::OpenPopup("곡 정보"); wantOpen = false; }
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(px(560), ds.x * 0.9f), 0), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(22), px(20)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(C_POPUP));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, gLightNow ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f));
+    if (ImGui::BeginPopupModal("곡 정보", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
+        bool close = false, save = false;
+        { FontScope f(FB, 18.0f); TextCol(C_WHITE, "곡 정보 고치기"); }
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - px(30));
+        if (IconButton("close", IC_CLOSE, 30)) close = true;
+        {
+            FontScope f(F, 12.0f);
+            std::string o = orig; if (o.size() > 90) { o.resize(90); while (!o.empty() && (o.back() & 0xC0) == 0x80) o.pop_back(); if (!o.empty() && ((unsigned char)o.back() >= 0xC0)) o.pop_back(); o += "…"; }
+            TextCol(C_FAINT, "원래 이름: %s", o.c_str());
+        }
+        ImGui::Dummy(ImVec2(0, px(6)));
+        // ---- 썸네일
+        {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float ts = px(104);
+            const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + ts, a.y + ts);
+            if (g.metaThumb.tex && g.metaThumb.forId == id) dl->AddImageRounded(ImTextureRef((ImTextureID)g.metaThumb.tex), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(10));
+            else {
+                dl->AddRectFilled(a, b, C_CARD2, px(10));
+                FontScope f(F, 11.5f);
+                const char* m = g.metaThumb.loading ? "불러오는 중…" : "썸네일 없음";
+                const ImVec2 ms = ImGui::CalcTextSize(m);
+                dl->AddText(ImVec2(a.x + (ts - ms.x) / 2, a.y + (ts - ms.y) / 2), C_FAINT, m);
+            }
+            ImGui::Dummy(ImVec2(ts, ts));
+            ImGui::SameLine(0, px(16));
+            ImGui::BeginGroup();
+            { FontScope f(FB, 14.0f); TextCol(C_TEXT, "썸네일"); }
+            { FontScope f(F, 11.5f); TextCol(C_FAINT, "노래방 모드 제목 화면에 나와요. 이미지 파일을 이 창에 끌어 놓아도 돼요."); }
+            ImGui::Dummy(ImVec2(0, px(4)));
+            if (Button(searchOpen ? "찾기 닫기" : "썸네일 찾기", searchOpen, 0, 32)) {
+                searchOpen = !searchOpen;
+                if (searchOpen && !tq[0]) snprintf(tq, sizeof tq, "%s%s%s", artist, artist[0] && title[0] ? " " : "", title);
+                if (!searchOpen) act::thumbSearchClose();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apple Music · Deezer 같은 공식 음원 서비스의 앨범 커버나 유튜브 썸네일에서 고릅니다");
+            ImGui::SameLine(0, px(6));
+            if (Button("내 이미지…", false, 0, 32)) { std::string p; if (act::pickImageFile(p)) act::setSongThumb(id, p); }
+            bool hasUser = false;
+            { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == id) hasUser = !q.userThumb.empty(); }
+            if (hasUser) {
+                ImGui::SameLine(0, px(6));
+                if (Button("원래대로", false, 0, 32)) act::setSongThumb(id, "");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("고른 썸네일을 지우고 유튜브 썸네일로 되돌립니다");
+            }
+            ImGui::EndGroup();
+        }
+        if (searchOpen) {
+            auto& TS = g.ts;
+            ImGui::Dummy(ImVec2(0, px(4)));
+            static const char* srcs[] = {"Apple Music", "Deezer", "YouTube"};
+            const float aw = ImGui::GetContentRegionAvail().x;
+            const int r = Segmented("tssrc", tsSrc, srcs, 3, aw / S, 30);
+            bool go = false;
+            if (r >= 0 && r != tsSrc) { tsSrc = r; go = true; }
+            ImGui::SetNextItemWidth(aw - px(84));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(8)));
+            if (ImGui::InputTextWithHint("##tq", "가수 제목", tq, sizeof tq, ImGuiInputTextFlags_EnterReturnsTrue)) go = true;
+            ImGui::PopStyleVar();
+            ImGui::SameLine(0, px(8));
+            if (Button("검색", true, 76, 34)) go = true;
+            if (go) act::thumbSearch(id, tsSrc, tq);
+            if (!TS.msg.empty() && TS.forId == id) { FontScope f(F, 12.0f); TextCol(C_DIM, "%s", TS.msg.c_str()); }
+            else if (TS.hits.empty() && !TS.busy) { FontScope f(F, 12.0f); TextCol(C_FAINT, "공식 음원 서비스(Apple Music · Deezer)의 앨범 커버나 유튜브 영상 썸네일을 찾습니다"); }
+            if (!TS.hits.empty() && TS.forId == id) {
+                const float cell = px(96), gap = px(8);
+                const int cols = std::max(1, (int)((aw + gap) / (cell + gap)));
+                const int rows = ((int)TS.hits.size() + cols - 1) / cols;
+                const float gh = std::min((cell + gap) * rows, (cell + gap) * 2.0f + px(4));
+                ImGui::BeginChild("tsgrid", ImVec2(aw, gh), 0, ImGuiWindowFlags_NoBackground);
+                ImDrawList* gdl = ImGui::GetWindowDrawList();
+                for (int i = 0; i < (int)TS.hits.size(); ++i) {
+                    const auto& h = TS.hits[i];
+                    if (i % cols) ImGui::SameLine(0, gap);
+                    ImGui::PushID(i);
+                    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + cell, a.y + cell);
+                    if (ImGui::InvisibleButton("##t", ImVec2(cell, cell)) && !TS.picking) act::thumbPick(i);
+                    const bool hv = ImGui::IsItemHovered();
+                    if (h.tex) gdl->AddImageRounded(ImTextureRef((ImTextureID)h.tex), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(8));
+                    else gdl->AddRectFilled(a, b, C_CARD2, px(8));
+                    if (TS.picking && TS.pickIndex == i) {
+                        gdl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 150), px(8));
+                        FontScope f(F, 11.5f); const ImVec2 ms = ImGui::CalcTextSize("받는 중…");
+                        gdl->AddText(ImVec2(a.x + (cell - ms.x) / 2, a.y + (cell - ms.y) / 2), IM_COL32_WHITE, "받는 중…");
+                    } else if (hv) {
+                        gdl->AddRect(a, b, C_WHITE, px(8), 0, px(2));
+                        ImGui::SetTooltip("%s\n%s\n누르면 이 그림으로 바꿉니다", h.title.c_str(), h.sub.c_str());
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+            }
+            if (TS.busy && TS.forId == id) { FontScope f(F, 12.0f); TextCol(C_DIM, "찾는 중…"); }
+        }
+        ImGui::Dummy(ImVec2(0, px(6)));
+        const float fw = ImGui::GetContentRegionAvail().x;
+        auto field = [&](const char* label, const char* id, char* buf, size_t n, const char* hint, bool focus) {
+            Label(label);
+            ImGui::SetNextItemWidth(fw);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(12), px(9)));
+            if (focus && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            if (ImGui::InputTextWithHint(id, hint, buf, n, ImGuiInputTextFlags_EnterReturnsTrue)) save = true;
+            ImGui::PopStyleVar();
+            ImGui::Dummy(ImVec2(0, px(4)));
+        };
+        field("제목", "##mt", title, sizeof title, autoTitle.empty() ? "곡 제목" : autoTitle.c_str(), true);
+        field("가수", "##ma", artist, sizeof artist, autoArtist.empty() ? "가수 이름" : autoArtist.c_str(), false);
+        const bool isCur = id == g.song.queueId && g.song.loaded;
+        if (isCur) {
+            ImGui::Dummy(ImVec2(0, px(2)));
+            Toggle("refind", &refind);
+            ImGui::SameLine(0, px(10)); TextCol(C_TEXT, "이 정보로 가사 다시 찾기");
+            { FontScope f(F, 11.5f); TextCol(C_FAINT, "켜면 지금 가사(직접 고친 싱크 포함)를 버리고 새로 찾아요."); }
+        }
+        { FontScope f(F, 11.5f); TextCol(C_FAINT, "예약 목록·위쪽 막대·노래방 모드 제목 화면에 이 이름이 나오고, 다음에 가사를 찾을 때도 씁니다."); }
+        ImGui::Dummy(ImVec2(0, px(8)));
+        if (Button("자동으로", false, 96, 34)) { title[0] = artist[0] = 0; act::setSongMeta(id, "", "", false); close = true; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("고친 정보를 지우고 유튜브·파일 정보로 되돌립니다");
+        ImGui::SameLine(0, px(8));
+        if (Button("제목 ↔ 가수", false, 0, 34)) { char tmp[256]; memcpy(tmp, title, sizeof tmp); memcpy(title, artist, sizeof title); memcpy(artist, tmp, sizeof artist); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("제목과 가수를 서로 바꿉니다");
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - px(96 + 8 + 96));
+        if (Button("취소", false, 96, 34)) close = true;
+        ImGui::SameLine(0, px(8));
+        if (Button("저장", true, 96, 34)) save = true;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || wantClose) close = true;
+        wantClose = false;
+        if (save) {
+            std::string t = trim(title), a = trim(artist);
+            // 자동 값과 같으면 고친 것이 아님
+            if (t == trim(autoTitle) && a == trim(autoArtist)) act::setSongMeta(id, "", "", isCur && refind);
+            else act::setSongMeta(id, t.empty() ? trim(autoTitle) : t, a, isCur && refind);
+            close = true;
+        }
+        if (close) { id = -1; searchOpen = false; act::thumbSearchClose(); act::metaThumbRelease(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
+// 파일을 끌어 오는 동안: 놓을 자리를 밝게 표시
+static void DrawDropOverlay() {
+    const auto& d = g.drop;
+    if (!d.active) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    const ImU32 acc = IM_COL32(90, 200, 255, 255);
+    auto zone = [&](ImVec4 r, const std::string& title, const std::string& sub) {
+        const ImVec2 a(r.x, r.y), b(r.z, r.w);
+        fg->AddRectFilled(a, b, IM_COL32(20, 90, 140, 150), px(14));
+        // 점선 테두리
+        const float dash = px(10), gapL = px(6), th = px(2.5f), in = px(6);
+        auto dline = [&](ImVec2 p0, ImVec2 p1) {
+            const float len = std::hypot(p1.x - p0.x, p1.y - p0.y); if (len <= 0) return;
+            const ImVec2 u((p1.x - p0.x) / len, (p1.y - p0.y) / len);
+            for (float t = 0; t < len; t += dash + gapL) { const float e = std::min(len, t + dash); fg->AddLine(ImVec2(p0.x + u.x * t, p0.y + u.y * t), ImVec2(p0.x + u.x * e, p0.y + u.y * e), acc, th); }
+        };
+        dline(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, a.y + in)); dline(ImVec2(b.x - in, a.y + in), ImVec2(b.x - in, b.y - in));
+        dline(ImVec2(b.x - in, b.y - in), ImVec2(a.x + in, b.y - in)); dline(ImVec2(a.x + in, b.y - in), ImVec2(a.x + in, a.y + in));
+        const ImVec2 c((a.x + b.x) / 2, (a.y + b.y) / 2);
+        ImVec2 t1, t2;
+        { FontScope f(FB, 18.0f); t1 = ImGui::CalcTextSize(title.c_str()); }
+        { FontScope f(F, 13.0f); t2 = ImGui::CalcTextSize(sub.c_str()); }
+        const float bw = std::max(t1.x, t2.x) + px(48), bh = t1.y + t2.y + px(36);
+        fg->AddRectFilled(ImVec2(c.x - bw / 2, c.y - t1.y - px(18)), ImVec2(c.x + bw / 2, c.y - t1.y - px(18) + bh), IM_COL32(8, 24, 40, 235), px(12));
+        { FontScope f(FB, 18.0f); fg->AddText(ImVec2(c.x - t1.x / 2, c.y - t1.y - px(2)), IM_COL32_WHITE, title.c_str()); }
+        { FontScope f(F, 13.0f); fg->AddText(ImVec2(c.x - t2.x / 2, c.y + px(6)), IM_COL32(210, 235, 255, 255), sub.c_str()); }
+    };
+    const ImVec4 whole(px(16), px(16), io.DisplaySize.x - px(16), io.DisplaySize.y - px(16));
+    const bool onPage = !g.tj.on && gPage == 0;
+    char b[96];
+    if (d.nAudio > 0) {
+        snprintf(b, sizeof b, "음악·영상 %d개를 예약 목록에 추가", d.nAudio);
+        zone(onPage && gQueueRect.z > gQueueRect.x ? gQueueRect : whole, "여기에 놓으세요", b);
+    }
+    if (d.nLyrics > 0) {
+        const bool ed = lyed::open;
+        std::string sub = ed ? "가사 편집기로 가져오기 (저장하면 적용)" : g.song.loaded ? "지금 곡의 싱크 가사로 적용" : "먼저 곡을 재생해 주세요";
+        if (d.nLyrics > 1) sub += " · 첫 파일만";
+        const ImVec4 r = (onPage && !ed && gStageRect.z > gStageRect.x) ? gStageRect : (d.nAudio > 0 ? ImVec4(whole.x, whole.y, whole.z, whole.y + (whole.w - whole.y) * 0.3f) : whole);
+        zone(r, "가사 파일", sub);
+    }
+    if (d.nImage > 0) {
+        if (metaed::id >= 0) zone(ImVec4(whole.x, whole.w - (whole.w - whole.y) * 0.3f, whole.z, whole.w), "썸네일", "놓으면 이 곡의 썸네일로 바꿉니다");
+        else if (d.nAudio == 0 && d.nLyrics == 0) zone(whole, "이미지", "곡 정보 창(연필 버튼)을 열고 놓으면 썸네일로 바뀌어요");
+    }
+    if (d.nAudio == 0 && d.nLyrics == 0 && d.nImage == 0) zone(whole, "지원하지 않는 파일", "음악·영상 파일 또는 가사 파일(lrc·srt·ass·vtt·txt)을 놓아 주세요");
+}
+
+// 끌어 놓은 가사 파일: 편집기가 열려 있으면 편집기로, 아니면 false (지금 곡에 바로 적용은 플랫폼 쪽)
+bool guiDropLyrics(const std::string& content, const std::string& ext) {
+    if (!lyed::open) return false;
+    std::string type;
+    std::string txt = kara::lyricsFileToText(content, ext, type);
+    if (type == "vtt") txt = lyricsToLRC(parseVTT(txt, g.song.lenSec));
+    lyed::fromText(txt);
+    lyed::tab = 0;
+    g.notify(lyed::lines.empty() ? "가사를 읽지 못했어요" : "가사 파일을 가져왔어요 · 저장하면 적용됩니다");
+    return true;
+}
+
+void guiDraw() {
+    updateTheme();
+    g.lyricsPanelVisible = false;
+    gQueueRect = gStageRect = ImVec4(0, 0, 0, 0);
+    if (g.tj.on) { DrawTJMode(); return; }
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(C_BG));
+    ImGui::Begin("root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PushFont(F, 14.5f * S);
+    Shortcuts();
+    const float topH = px(64), sideW = px(212);
+    TopBar(io.DisplaySize.x, topH);
+    ImGui::SetCursorPos(ImVec2(0, topH));
+    Sidebar(sideW, io.DisplaySize.y - topH);
+    // 콘텐츠
+    const float pad = px(24);
+    ImGui::SetCursorPos(ImVec2(sideW, topH));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, px(20)));
+    ImGui::BeginChild("content", ImVec2(io.DisplaySize.x - sideW, io.DisplaySize.y - topH), ImGuiChildFlags_AlwaysUseWindowPadding,
+                      (gPage == 0 || gPage == 7) ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse) : 0);
+    ImGui::PopStyleVar();
+    {
+        static const char* titles[] = {"노래방", "보컬", "공간", "피치", "녹음", "프리셋", "설정", "도움말"};
+        static const char* subs[] = {"유튜브 링크나 파일로 바로 노래", "입력 · EQ · 컴프레서 · 디에서 · 하울링 억제", "리버브 · 에코 · 더블러/코러스",
+                                     "키 변경 · 오토튠 · 화음", "내 노래를 파일로", "자주 쓰는 소리를 저장", "장치 · 두 번째 출력 · 유튜브 도구", "KaraEnv의 모든 기능 (F1)"};
+        { FontScope f(FB, 26.0f); TextCol(C_WHITE, "%s", titles[gPage]); }
+        ImGui::SameLine(0, px(14));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(10));
+        { FontScope f(F, 13.0f); TextCol(C_DIM, "%s", subs[gPage]); }
+        ImGui::Dummy(ImVec2(0, px(6)));
+    }
+    const float cw = ImGui::GetContentRegionAvail().x, ch = ImGui::GetContentRegionAvail().y - px(2);
+    switch (gPage) {
+        case 0: PageKaraoke(cw, ch); break;
+        case 1: PageVocal(cw, ch); break;
+        case 2: PageSpace(cw, ch); break;
+        case 3: PagePitch(cw, ch); break;
+        case 4: PageRecord(cw, ch); break;
+        case 5: PagePresets(cw, ch); break;
+        case 7: help::Page(cw, ch); break;
+        default: PageSettings(cw, ch); break;
+    }
+    ImGui::EndChild();
+    // 토스트
+    if (!g.toast.empty() && act::now() < g.toastUntil) {
+        const float a = (float)std::clamp((g.toastUntil - act::now()) / 0.4, 0.0, 1.0);
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        FontScope f(F, 13.5f);
+        const ImVec2 ts = ImGui::CalcTextSize(g.toast.c_str());
+        const ImVec2 c(sideW + (io.DisplaySize.x - sideW) / 2, io.DisplaySize.y - px(48));
+        const ImVec2 aa(c.x - ts.x / 2 - px(20), c.y - px(20)), bb(c.x + ts.x / 2 + px(20), c.y + px(20));
+        dl->AddRectFilled(aa, bb, alpha(C_WHITE, a), px(20));
+        dl->AddText(ImVec2(c.x - ts.x / 2, c.y - ts.y / 2), alpha(C_BLACK, a), g.toast.c_str());
+    }
+    LyricsSearchPopup();
+    LyricsEditorPopup();
+    if (lyexp::open && !lyexp::fromEditor) LyricsExportPopup();
+    YtSearchPopup();
+    MetaEditPopup();
+    DrawDropOverlay();
+    ImGui::PopFont();
+    ImGui::End();
+    ImGui::PopStyleColor();
+}

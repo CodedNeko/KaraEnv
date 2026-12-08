@@ -1,0 +1,137 @@
+# KaraEnv 릴리스 빌드
+#  - v<버전> 태그를 올리면: GitHub가 제공하는 빌드 컴퓨터(ubuntu)에서 KaraEnv.exe를 만들고,
+#    SignPath 설정이 되어 있으면 서명을 요청(승인자가 SignPath에서 직접 승인)한 뒤,
+#    배포용 ZIP을 만들어 GitHub 릴리스로 올립니다.
+#  - SignPath 승인 전(SIGNPATH_API_TOKEN 비밀값이 없을 때)에는 서명 없이 릴리스합니다.
+#  - Actions 탭에서 수동 실행(workflow_dispatch)하면 릴리스 없이 ZIP만 만들어 아티팩트로 남깁니다.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 릴리스 만들기
+  actions: read     # SignPath가 아티팩트를 읽음
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 zip unzip
+
+      - name: Read version from src/win/app.rc
+        id: ver
+        run: |
+          VER=$(sed -n 's/.*VALUE "ProductVersion", "\([0-9.]*\)".*/\1/p' src/win/app.rc)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "KaraEnv $VER"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$VER" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version $VER in src/win/app.rc"; exit 1
+          fi
+
+      - name: Build KaraEnv.exe
+        run: |
+          CXX=x86_64-w64-mingw32-g++-win32 WINDRES=x86_64-w64-mingw32-windres JOBS=4 OUT="$PWD/out/KaraEnv.exe" sh build/build_mingw.sh
+
+      - name: Check product name and version in the binary
+        run: |
+          python3 - "${{ steps.ver.outputs.version }}" <<'EOF'
+          import sys
+          ver = sys.argv[1]
+          d = open("out/KaraEnv.exe", "rb").read()
+          def val(key):
+              k = key.encode("utf-16-le") + b"\0\0"
+              i = d.find(k)
+              if i < 0: return None
+              j = i + len(k)
+              while j < len(d) and d[j:j+2] == b"\0\0": j += 2
+              e = d.find(b"\0\0", j)
+              while (e - j) % 2: e = d.find(b"\0\0", e + 1)
+              return d[j:e].decode("utf-16-le")
+          name, fv, pv = val("ProductName"), val("FileVersion"), val("ProductVersion")
+          print("ProductName", name, "FileVersion", fv, "ProductVersion", pv)
+          assert name == "KaraEnv", name
+          assert fv == ver and pv == ver, (fv, pv, ver)
+          EOF
+
+      - name: Upload unsigned KaraEnv.exe
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: KaraEnv-unsigned
+          path: out/KaraEnv.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'KaraEnv' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Use the signed binary
+        if: env.SIGNPATH_API_TOKEN != ''
+        run: cp signed/KaraEnv.exe out/KaraEnv.exe
+
+      - name: Package release ZIP (with yt-dlp, Deno, FFmpeg from their official releases)
+        run: |
+          set -e
+          VER=${{ steps.ver.outputs.version }}
+          P=pkg/KaraEnv
+          mkdir -p "$P/tools" "$P/presets" "$P/LICENSES" dl
+          cp out/KaraEnv.exe "$P/"
+          cp -r dic "$P/dic"
+          cp README.md CODE_SIGNING_POLICY.md PRIVACY.md LICENSE THIRD_PARTY_NOTICES.md "$P/"
+          cp dist/*.txt "$P/"
+          cp dist/LICENSES/* "$P/LICENSES/"
+          curl -fsSL -o "$P/tools/yt-dlp.exe" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+          curl -fsSL -o dl/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip
+          unzip -o -q dl/deno.zip -d dl/deno && cp dl/deno/deno.exe "$P/tools/"
+          curl -fsSL -o dl/ffmpeg.zip https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+          unzip -o -q dl/ffmpeg.zip -d dl/ffmpeg && cp "$(find dl/ffmpeg -name ffmpeg.exe | head -1)" "$P/tools/"
+          (cd pkg && zip -r -9 -q "../KaraEnv-$VER-win64.zip" KaraEnv)
+          ls -la "KaraEnv-$VER-win64.zip"
+          sha256sum "KaraEnv-$VER-win64.zip" out/KaraEnv.exe | tee SHA256SUMS.txt
+
+      - name: Keep the ZIP as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KaraEnv-${{ steps.ver.outputs.version }}-win64
+          path: |
+            KaraEnv-${{ steps.ver.outputs.version }}-win64.zip
+            SHA256SUMS.txt
+
+      - name: Create GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=${{ steps.ver.outputs.version }}
+          if [ -n "$SIGNPATH_API_TOKEN" ]; then SIGNED="KaraEnv.exe is code-signed. Free code signing provided by SignPath.io, certificate by SignPath Foundation."; else SIGNED="This build is not code-signed yet (SignPath Foundation application pending). Windows SmartScreen may show a warning: choose 'More info' → 'Run anyway'."; fi
+          cat > notes.md <<EOF
+          KaraEnv $VER for Windows 10/11 (64-bit).
+
+          Download **KaraEnv-$VER-win64.zip**, extract it to a normal folder (e.g. Documents) and run \`KaraEnv.exe\`. See \`READ ME FIRST.txt\` inside the ZIP.
+
+          $SIGNED
+
+          Bundled third-party tools (unmodified official releases): yt-dlp, Deno, FFmpeg (GPL build by yt-dlp/FFmpeg-Builds). See THIRD_PARTY_NOTICES.md.
+
+          [Code signing policy](${{ github.server_url }}/${{ github.repository }}/blob/main/CODE_SIGNING_POLICY.md) · [Privacy policy](${{ github.server_url }}/${{ github.repository }}/blob/main/PRIVACY.md)
+          EOF
+          gh release create "$GITHUB_REF_NAME" "KaraEnv-$VER-win64.zip" SHA256SUMS.txt --title "KaraEnv $VER" --notes-file notes.md

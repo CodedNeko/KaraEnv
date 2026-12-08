@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+*.txt text eol=crlf
+dic/ipadic/*.bin binary
+dic/ipadic/*.dic binary
+*.ico binary

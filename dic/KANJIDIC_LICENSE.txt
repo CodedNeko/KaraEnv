@@ -1,0 +1,10 @@
+kanji_readings.tsv — 한자 음독·훈독 표
+
+이 파일의 한자 읽기는 KANJIDIC2 에서 가져왔습니다.
+KANJIDIC2 는 Electronic Dictionary Research and Development Group (EDRDG) 의 자료이며
+Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0) 라이선스로 쓸 수 있습니다.
+  https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
+  https://www.edrdg.org/edrdg/licence.html
+
+변환: 음독은 히라가나로 바꾸고, 훈독의 점(.) 뒤는 오쿠리가나, 앞뒤 '-' 표시는 뺐습니다.
+변환한 이 표도 같은 CC BY-SA 4.0 라이선스를 따릅니다.
