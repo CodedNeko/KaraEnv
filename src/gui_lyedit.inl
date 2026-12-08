@@ -217,7 +217,7 @@ static void makeUnits(int i, bool chars) {
     const std::string tx = trim(e.text);
     std::vector<std::string> parts;
     if (chars) {
-        // 후리가나가 붙은 한자 덩어리(明日)와 영어 단어(sister's)는 한 단위, 작은 가나·っ·ん·ー·기호·공백은 앞 단위에 붙음
+        // 후리가나가 붙은 한자 덩어리(明日)와 영어 단어(summer)는 한 단위, 작은 가나·っ·ん·ー·기호·공백은 앞 단위에 붙음
         const std::vector<Furi> fu = currentFuri(e);
         std::string pending;
         auto push = [&](const std::string& p) { parts.push_back(pending + p); pending.clear(); };
@@ -640,7 +640,7 @@ static void detailPanel(int i) {
         const bool any = uSelLine == i && uSelA >= 0 && uSelB < (int)e.units.size();
         if (!any) {
             FontScope f(F, 12.5f);
-            label(x, ry, px(32), C_FAINT, "블록을 누르면 고르고, Shift+누르기로 여러 개를 골라 병합하거나 싱크용 한글 발음(예: sister's noise → 시스터즈 노이즈)을 넣을 수 있어요");
+            label(x, ry, px(32), C_FAINT, "블록을 누르면 고르고, Shift+누르기로 여러 개를 골라 병합하거나 싱크용 한글 발음(예: summer rain → 서머 레인)을 넣을 수 있어요");
         } else {
             std::string picked; for (int k = uSelA; k <= uSelB; ++k) picked += e.units[k].text;
             picked = trim(picked);
@@ -664,7 +664,7 @@ static void detailPanel(int i) {
                 ImGui::PushID(i * 4096 + uSelA);   // 블록마다 다른 칸: 다음 블록으로 넘어가면 새 칸으로 입력
                 if (pronFocus) { ImGui::SetKeyboardFocusHere(); pronFocus = false; }
                 tabMove = 0;
-                if (InputStr("##pron", u.pron, "예: 시스터즈 노이즈", ImGuiInputTextFlags_CallbackCompletion)) { dirty = previewDirty = true; if (kLine == i) computeMorae(e); }
+                if (InputStr("##pron", u.pron, "예: 서머 레인", ImGuiInputTextFlags_CallbackCompletion)) { dirty = previewDirty = true; if (kLine == i) computeMorae(e); }
                 const bool enter = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
                 ImGui::PopID();
                 ImGui::PopStyleVar(2);

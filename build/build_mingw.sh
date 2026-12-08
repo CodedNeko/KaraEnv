@@ -7,7 +7,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 I="$ROOT/third_party/imgui"
 OUT=${OUT:-$ROOT/KaraEnv.exe}
 OBJ="$ROOT/build/obj"; mkdir -p "$OBJ" "$(dirname "$OUT")"
-CXXFLAGS="-std=c++17 -O2 -DNDEBUG -I$I -I$ROOT/third_party -I$ROOT/src"
+# -ffile-prefix-map: 실행 파일 안의 소스 경로(MeCab 오류 문구 등)에 빌드한 컴퓨터의 폴더 이름이 남지 않게
+PFX="-ffile-prefix-map=$ROOT/="
+CXXFLAGS="-std=c++17 -O2 -DNDEBUG $PFX -I$I -I$ROOT/third_party -I$ROOT/src"
 SRCS="src/win/main_win.cpp src/win/media.cpp src/win/youtube.cpp src/win/lyrics_win.cpp src/win/japanese_win.cpp src/win/thumb_win.cpp src/win/video_ff.cpp src/gui.cpp src/app_common.cpp src/jp_mecab.cpp"
 IMGUI="imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_impl_win32.cpp imgui_impl_dx11.cpp"
 pids=""; n=0; JOBS=${JOBS:-3}
@@ -17,7 +19,7 @@ for s in $IMGUI; do o="$OBJ/$(basename $s .cpp).o"; [ -f "$o" ] || { $CXX $CXXFL
 # MeCab (일본어 형태소 분석, BSD) — 한 번만 컴파일
 M="$ROOT/third_party/mecab"
 for s in char_property connector context_id dictionary dictionary_rewriter feature_index iconv_utils lbfgs learner_tagger libmecab nbest_generator param string_buffer tagger tokenizer utils viterbi writer dictionary_generator dictionary_compiler eval learner; do
-  o="$OBJ/mecab_$s.o"; [ -f "$o" ] || { $CXX -std=c++17 -O2 -w -DHAVE_CONFIG_H -DDIC_VERSION=102 -DMECAB_STATIC -DNDEBUG -I"$M" -c "$M/$s.cpp" -o "$o" & pids="$pids $!"; throttle; }
+  o="$OBJ/mecab_$s.o"; [ -f "$o" ] || { $CXX -std=c++17 -O2 -w $PFX -DHAVE_CONFIG_H -DDIC_VERSION=102 -DMECAB_STATIC -DNDEBUG -I"$M" -c "$M/$s.cpp" -o "$o" & pids="$pids $!"; throttle; }
 done
 for p in $pids; do wait $p; done
 # 버전 정보(app.rc)는 매번 다시 만듦 — 실행 파일의 제품 이름·버전이 늘 현재 버전과 같게

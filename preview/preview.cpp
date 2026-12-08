@@ -152,10 +152,11 @@ int main(int argc, char** argv) {
     g.lyrics.hits = {{"Through the Night (밤편지)", "IU (아이유)", 253, true, false}, {"밤편지", "아이유", 283, true, true}, {"밤편지 (Inst.)", "아이유", 252, false, false}};
     // 일본어 예시 (직접 만든 문장) — 동봉 MeCab + IPADIC 로 실제 독음 생성
     std::string merr;
-    if (!kara::mecabOpen("/home/claude/mecab_build/out/ipadic", merr)) printf("MeCab: %s\n", merr.c_str());
+    const char* dicDir = getenv("IPADIC_DIR"); if (!dicDir) dicDir = "../dic/ipadic";   // 일본어 사전 폴더 (환경 변수 IPADIC_DIR 로 바꿀 수 있음)
+    if (!kara::mecabOpen(dicDir, merr)) printf("MeCab: %s\n", merr.c_str());
     { std::ifstream kin("dic/kanji_readings.tsv"); std::stringstream kss; kss << kin.rdbuf(); kara::kanjiTableLoadText(kss.str()); }
     auto jpLyrics = [] {
-        const std::string lrc = "[01:00.00]私はあなたを好きだって言わないよ\n[01:06.00]遠い空の向こうで 君の名前を呼んでいた\n[01:12.00]明日もきっと 会えると信じて\n[01:18.00]この道を 歩いていこう\n";
+        const std::string lrc = "[01:00.00]私はあなたを好きだって まだ言わない\n[01:06.00]遠い空の向こうで 君の名前を書いていた\n[01:12.00]明日もきっと 会えると信じて\n[01:18.00]この道を 歩いていこう\n";
         auto L = std::make_shared<kara::Lyrics>(kara::parseLRC(lrc, 253));
         kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
         L->trackName = "空の向こう"; L->artistName = "Sample Artist";
@@ -256,13 +257,13 @@ int main(int argc, char** argv) {
             if (page == 37) { g.theme = 0; g.lyrics.data = jpLyrics(); g.lyrics.offset = 0.3; guiOpenExport(); }
             if (page == 36) {
                 g.theme = 0; g.song.posSec = 10.5;
-                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:10.00]sister's noise 響いて\n[00:16.00]君の名前を呼んでいた\n", 253));
+                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:10.00]summer rain 響いて\n[00:16.00]君の名前を書いていた\n", 253));
                 kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
                 g.lyrics.data = L; guiOpenLyricsEditor(); guiEditorTestMerge(); guiEditorTestK(1, 0.3);
             }
             if (page == 38) {
                 g.theme = 0; g.song.posSec = 11.2; g.lyrics.offset = 0; guiCloseLyricsEditor(); ImGui::CloseCurrentPopup();
-                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:06.00]Oh 届けたい この想い\n[00:10.00]sister's noise 響いて\n[00:14.00]君の名前を呼んでいた\n[00:18.00]Loveしてる I'm ready!\n", 253));
+                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:06.00]Oh 届けたい 僕の想い\n[00:10.00]summer rain 響いて\n[00:14.00]君の名前を書いていた\n[00:18.00]Danceしよう We're ready!\n", 253));
                 kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
                 g.lyrics.data = L;
             }
@@ -324,7 +325,7 @@ int main(int argc, char** argv) {
         if (page == 84) { guiSetup(reg, bold, jp, 1.0f); guiSetPage(0); g.tj.on = true; g.tj.liveScore = false; g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.lyrics.offset = 0; g.toast.clear(); g.tj.bg = 10; g.bgVid.tex = 0; g.bgVid.status = "이 곡의 영상을 받는 중… 63%"; }
         if (page == 115) {
             g.tj.on = false; guiSetPage(0); g.theme = 0; g.song.posSec = 10.5; g.lyrics.guide = App::LyricsUI::SyncGuide();
-            auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:10.00]sister's noise 響いて\n[00:16.00]Open The Eyes\n", 253));
+            auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:10.00]summer rain 響いて\n[00:16.00]Hold On Tight\n", 253));
             kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
             g.lyrics.data = L; guiOpenLyricsEditor();
         }
@@ -340,7 +341,7 @@ int main(int argc, char** argv) {
             g.kVideo = page == 87 || page == 88; g.kLyrics = page != 89; g.tj.lyricsOn = page != 90; g.ffmpegFound = page != 88; g.ffBusy = false; g.ffMsg.clear();
             g.lyrics.style = page == 91 ? 2 : 0; g.lyrics.offset = 0;
             if (page == 87) { g.bgVid.tex = (uint64_t)tex; g.bgVid.w = 1280; g.bgVid.h = 720; }
-            auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:08.00]Open The Eyes\n[00:11.00]宇宙がまだ隠し持った 秩序のない理論\n[00:17.00]Open The Eyes\n[00:20.00]光の中へ\n", 253));
+            auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:08.00]Hold On Tight\n[00:11.00]夜空がまだ隠し持った 名前のない約束\n[00:17.00]Hold On Tight\n[00:20.00]光の中へ\n", 253));
             kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
             g.lyrics.data = L; g.song.posSec = 9.5;
         }
@@ -353,18 +354,18 @@ int main(int argc, char** argv) {
         if (page >= 98 && page < 115) {
             guiSetup(reg, bold, jp, 1.0f); g.uiScale = 1.0f; guiSetPage(0); guiHelpTest(-1, "");
             g.tj.on = page == 101; g.lyrics.offset = 0; g.toast.clear(); g.lyrics.busy = false;
-            auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:21.40]宇宙がまだ隠し持った 秩序のない理論\n[00:27.00]Open The Eyes\n[00:30.00]光の中へ 走り出す\n[00:36.00]Open The Eyes\n", 253));
+            auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:21.40]夜空がまだ隠し持った 名前のない約束\n[00:27.00]Hold On Tight\n[00:30.00]光の中へ 走り出す\n[00:36.00]Hold On Tight\n", 253));
             kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
             g.lyrics.data = L;
             auto& Gd = g.lyrics.guide; Gd = App::LyricsUI::SyncGuide();
-            Gd.active = page != 102; Gd.firstT = 21.4; Gd.firstText = "宇宙がまだ隠し持った 秩序のない理論"; Gd.fromStart = page != 100;
+            Gd.active = page != 102; Gd.firstT = 21.4; Gd.firstText = "夜空がまだ隠し持った 名前のない約束"; Gd.fromStart = page != 100;
             g.song.posSec = (page == 98 || page == 101) ? 9.2 : (page == 99 ? 24.0 : 31.0);
             if (page >= 103) {
                 Gd = App::LyricsUI::SyncGuide(); g.tj.on = true; g.tj.bg = 2;
                 g.tj.liveScore = page == 105; g.tj.bigLyrics = page == 104 ? 1.0f : 1.5f;
                 if (page != 106) { g.lyrics.data = krLyrics(); g.song.posSec = 40.0; }
                 else {
-                    auto J = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:12.00]宇宙がまだ隠し持った 秩序のない理論\n[00:18.00]光の中へ 走り出す\n[00:40.00]Open The Eyes\n", 253));
+                    auto J = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:12.00]夜空がまだ隠し持った 名前のない約束\n[00:18.00]光の中へ 走り出す\n[00:40.00]Hold On Tight\n", 253));
                     kara::buildRuby(*J, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
                     g.lyrics.data = J; g.song.posSec = 31.0;
                 }

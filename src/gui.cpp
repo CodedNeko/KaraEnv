@@ -2714,7 +2714,7 @@ void guiEditorTestMerge() {
     auto& e = lines[sel];
     printf("units:"); for (auto& u : e.units) printf(" [%s]", u.text.c_str()); printf("\n");
     mergeUnits(sel, 0, 1);
-    e.units[0].pron = "시스터즈 노이즈";
+    e.units[0].pron = "서머 레인";
     uSelLine = sel; uSelA = uSelB = 0;
     computeMorae(e);
     printf("merged:"); for (auto& u : e.units) printf(" [%s|%d]", u.text.c_str(), u.morae); printf("\n");

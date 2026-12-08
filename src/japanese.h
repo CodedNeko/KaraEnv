@@ -198,11 +198,11 @@ inline bool phraseSegments(const std::string& text, const std::vector<JpToken>& 
         if (f == std::string::npos || f - pos > 24) return false;
         if (f > pos) { flush(); segs.push_back({text.substr(pos, f - pos), ""}); prev = nullptr; lastAscii = false; }   // 공백 등 → 문절 끊김
         const bool sym = isSymbolToken(t), latin = !hasJapaneseScript(t.surface);
-        // 영어(ASCII) 낱말은 한글 독음 줄에도 그대로: sister's noise 響いて → sister's noise 히비이테
+        // 영어(ASCII) 낱말은 한글 독음 줄에도 그대로: summer rain 響いて → summer rain 히비이테
         bool ascii = true; for (unsigned char ch : t.surface) if (ch >= 0x80) { ascii = false; break; }
         bool hasAlnum = false; for (unsigned char ch : t.surface) if (std::isalnum(ch)) hasAlnum = true;
         if ((sym || latin) && ascii && (hasAlnum || (lastAscii && f == pos))) {
-            if (lastAscii && f == pos && curStart == std::string::npos && !segs.empty()) { segs.back().text += t.surface; segs.back().ruby += t.surface; }   // sister ' s → sister's
+            if (lastAscii && f == pos && curStart == std::string::npos && !segs.empty()) { segs.back().text += t.surface; segs.back().ruby += t.surface; }   // don ' t → don't
             else { flush(); segs.push_back({t.surface, t.surface}); }
             lastAscii = true;
             prev = nullptr;
