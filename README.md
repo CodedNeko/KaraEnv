@@ -3,6 +3,8 @@
 마이크 소리에 보컬 처리와 공간 효과를 입혀 **지연 없이** 헤드폰으로 내보내는 노래방 프로그램입니다.
 유튜브 링크나 음악·영상 파일로 바로 노래하고, 키/템포 조절, 녹음, 음정 그래프와 점수, 예약 목록을 지원합니다.
 
+(음정 측정 및 채점 시스템은 겉만 구현한 것이니 없는 기능이라 생각하고 사용해주세요.)
+
 **다운로드**: [최신 릴리스](../../releases/latest)의 `KaraEnv-<버전>-win64.zip`을 받아 압축을 풀고 `KaraEnv.exe`를 실행하세요. · [Code signing policy](CODE_SIGNING_POLICY.md) · [개인정보 처리 안내](PRIVACY.md) · [라이선스 (MIT)](LICENSE) · [함께 쓰는 오픈소스](THIRD_PARTY_NOTICES.md)
 
 > **English** — KaraEnv is a free, open-source (MIT) Windows karaoke app. It applies low-latency vocal effects (gate, EQ, compressor, de-esser, feedback suppression, pitch shift/auto-tune/harmony, echo, reverb) to your microphone in real time, plays backing tracks from local files or YouTube links (via yt-dlp) with key/tempo control, shows synced karaoke lyrics (from LRCLIB or YouTube subtitles, with Japanese furigana and Korean readings), scores your pitch, records your singing, and has a full-screen karaoke mode with optional music-video backgrounds (via FFmpeg). Download the latest `KaraEnv-<version>-win64.zip` from [Releases](../../releases/latest), extract it and run `KaraEnv.exe`. See the [Code signing policy](CODE_SIGNING_POLICY.md) and [Privacy policy](PRIVACY.md).
