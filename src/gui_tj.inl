@@ -43,8 +43,8 @@ struct Judge {
         lastGrade = gr; gradeAt = act::now();
     }
     void feed() {
-        if (g.song.queueId != songId || g.scorer.voicedSec() + 1e-9 < lastVoiced) { reset(); songId = g.song.queueId; }
-        lastVoiced = g.scorer.voicedSec();
+        if (g.song.queueId != songId || g.scorer.voicedSec + 1e-9 < lastVoiced) { reset(); songId = g.song.queueId; }
+        lastVoiced = g.scorer.voicedSec;
         const bool live = g.song.loaded && g.song.playing && !g.song.starved && g.scoring;
         for (const auto& p : g.pitch) {
             if (p.t <= lastT) continue;
@@ -64,7 +64,7 @@ struct Judge {
 static Judge J;
 
 // 끝난 곡 점수 (다음 곡이 불러와져도 잠시 보여 줌)
-struct Final { bool show = false; double at = 0; int score = 0; float acc = 0, stab = 0, cov = 0; int maxCombo = 0, counts[5] = {}; std::string title; };
+struct Final { bool show = false; double at = 0; int score = 0; float timing = 0, pitch = 0, lines = 0; int maxCombo = 0, counts[5] = {}; std::string title; float jsScore = 0; int tech[3] = {}; };
 static Final FIN;
 
 // ---------------------------------------------------------------- 그리기 도우미
@@ -154,7 +154,7 @@ static void dimForLyrics(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, (int)(d * 255)));
     dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.55f), b, 0, 0, IM_COL32(0, 0, 0, (int)(70 + d * 100)), IM_COL32(0, 0, 0, (int)(70 + d * 100)));
 }
-// 그려서 만드는 배경 4가지. 설정 화면의 작은 미리보기도 같은 함수 (a~b 사각형 안)
+// 그려서 만드는 배경 12가지 (0~7, 11~14). 설정 화면의 작은 미리보기도 같은 함수 (a~b 사각형 안)
 static void drawBgStyle(ImDrawList* dl, ImVec2 a, ImVec2 b, int style, float t) {
     const float W = b.x - a.x, H = b.y - a.y;
     if (style == 1) {   // 별빛: 남색 밤하늘 + 반짝이는 별 + 오로라
@@ -325,6 +325,176 @@ static void drawBgStyle(ImDrawList* dl, ImVec2 a, ImVec2 b, int style, float t) 
         dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.55f), b, 0, 0, IM_COL32(0, 0, 0, 150), IM_COL32(0, 0, 0, 150));
         return;
     }
+    // 부드러운 빛 덩어리 (가운데가 진한 원을 여러 겹)
+    auto glow = [&](ImVec2 c, float r, ImU32 col, float strength, int rings = 5) {   // 겹 수를 늘려 띠가 보이지 않게 (겹마다 옅게)
+        const int n = rings * 3;
+        for (int k = 0; k < n; ++k) {
+            const float u = (float)k / n;
+            const float a = strength * (6 + 10 * u) * 5.0f / n * 1.4f;
+            dl->AddCircleFilled(c, r * (1.0f - u * 0.85f), alpha2(col, std::max(1, (int)std::lround(a))), 48);
+        }
+    };
+    if (style == 11) {   // 네온 시티: 보랏빛 밤하늘 + 불 켜진 빌딩 + 깜빡이는 네온 간판 + 젖은 길에 비친 빛 + 가는 비
+        const float hy = a.y + H * 0.64f;
+        dl->AddRectFilledMultiColor(a, ImVec2(b.x, hy), IM_COL32(14, 8, 40, 255), IM_COL32(20, 8, 48, 255), IM_COL32(120, 36, 120, 255), IM_COL32(70, 30, 120, 255));
+        glow(ImVec2(a.x + W * 0.5f, hy), H * 0.5f, IM_COL32(255, 80, 180, 0), 1.6f);
+        // 먼 빌딩 (밝은 실루엣)
+        for (int pass = 0; pass < 2; ++pass) {
+            float x = a.x - W * 0.02f; int i = pass * 100;
+            while (x < b.x) {
+                const float bw = W * (pass ? 0.06f + 0.06f * bgHash(i, 1) : 0.035f + 0.04f * bgHash(i, 1));
+                const float bh = H * (pass ? 0.10f + 0.22f * bgHash(i, 2) : 0.18f + 0.2f * bgHash(i, 2));
+                const ImU32 bc = pass ? IM_COL32(12, 8, 28, 255) : IM_COL32(44, 26, 80, 255);
+                const ImVec2 p0(x, hy - bh), p1(x + bw, hy);
+                dl->AddRectFilled(p0, p1, bc);
+                if (pass) {   // 가까운 빌딩의 창문 (가끔 켜지고 꺼짐)
+                    const float cw = std::max(2.0f, bw * 0.12f), chh = std::max(2.0f, H * 0.012f);
+                    for (float wy = p0.y + chh * 1.5f; wy < hy - chh * 2; wy += chh * 2.2f)
+                        for (float wx = p0.x + cw; wx < p1.x - cw * 1.2f; wx += cw * 2.0f) {
+                            const int id = i * 977 + (int)((wy - p0.y) / chh) * 31 + (int)((wx - p0.x) / cw);
+                            const float on = bgHash(id, (int)(t * 0.15f + bgHash(id, 7) * 10));
+                            if (on < 0.55f) continue;
+                            const ImU32 wc = bgHash(id, 3) > 0.7f ? IM_COL32(140, 220, 255, 200) : IM_COL32(255, 214, 140, 200);
+                            dl->AddRectFilled(ImVec2(wx, wy), ImVec2(wx + cw, wy + chh), wc);
+                        }
+                    if (bgHash(i, 4) > 0.6f) {   // 네온 간판
+                        const ImU32 nc = bgHash(i, 5) > 0.5f ? IM_COL32(255, 60, 200, 255) : IM_COL32(60, 230, 255, 255);
+                        const float fl = (std::sin(t * (2.0f + 3.0f * bgHash(i, 6)) + i) > -0.85f) ? 1.0f : 0.25f;   // 가끔 깜빡
+                        const ImVec2 s0(p0.x + bw * 0.15f, p0.y + bh * 0.18f), s1(p1.x - bw * 0.15f, p0.y + bh * 0.18f + H * 0.035f);
+                        for (int k = 3; k >= 1; --k) dl->AddRect(ImVec2(s0.x - k * 2.0f, s0.y - k * 2.0f), ImVec2(s1.x + k * 2.0f, s1.y + k * 2.0f), alpha2(nc, (int)(30 * fl)), H * 0.01f, 0, 3.0f);
+                        dl->AddRect(s0, s1, alpha2(nc, (int)(255 * fl)), H * 0.008f, 0, std::max(1.5f, H * 0.003f));
+                    }
+                }
+                x += bw + W * (pass ? 0.006f : 0.0f); ++i;
+            }
+        }
+        // 젖은 길: 빛이 세로로 번져 비침
+        dl->AddRectFilledMultiColor(ImVec2(a.x, hy), b, IM_COL32(30, 14, 50, 255), IM_COL32(30, 14, 50, 255), IM_COL32(6, 4, 14, 255), IM_COL32(6, 4, 14, 255));
+        for (int i = 0; i < 26; ++i) {
+            const float x = a.x + W * bgHash(i, 21);
+            const ImU32 c = bgHash(i, 22) > 0.5f ? IM_COL32(255, 90, 200, 0) : (bgHash(i, 23) > 0.5f ? IM_COL32(90, 220, 255, 0) : IM_COL32(255, 210, 140, 0));
+            const float wob = std::sin(t * 1.3f + i) * W * 0.002f;
+            const float len = (b.y - hy) * (0.4f + 0.6f * bgHash(i, 24));
+            dl->AddRectFilledMultiColor(ImVec2(x + wob, hy), ImVec2(x + wob + W * 0.006f, hy + len), alpha2(c, 90), alpha2(c, 90), alpha2(c, 0), alpha2(c, 0));
+        }
+        for (int i = 0; i < 70; ++i) {   // 가는 비
+            const float sp = 0.6f + 0.4f * bgHash(i, 31);
+            const float y = std::fmod(bgHash(i, 32) + t * sp, 1.0f), x = std::fmod(bgHash(i, 33) + y * 0.05f, 1.0f);
+            const ImVec2 p(a.x + x * W, a.y + y * H);
+            dl->AddLine(p, ImVec2(p.x - W * 0.004f, p.y + H * 0.035f), IM_COL32(200, 200, 255, 40), 1.0f);
+        }
+        dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.62f), b, 0, 0, IM_COL32(0, 0, 0, 110), IM_COL32(0, 0, 0, 110));
+        return;
+    }
+    if (style == 12) {   // 불꽃놀이: 깊은 밤하늘에 차례로 터지는 불꽃 + 아래 도시 실루엣
+        dl->AddRectFilledMultiColor(a, b, IM_COL32(4, 6, 24, 255), IM_COL32(6, 6, 28, 255), IM_COL32(26, 16, 48, 255), IM_COL32(22, 14, 44, 255));
+        for (int i = 0; i < 60; ++i) {   // 희미한 별
+            const ImVec2 p(a.x + bgHash(i, 41) * W, a.y + bgHash(i, 42) * H * 0.6f);
+            dl->AddCircleFilled(p, std::max(0.7f, H * 0.0012f), IM_COL32(255, 255, 255, (int)(40 + 60 * (0.5f + 0.5f * std::sin(t * 1.5f + i)))), 6);
+        }
+        static const ImU32 fc[] = {IM_COL32(255, 90, 90, 255), IM_COL32(255, 200, 70, 255), IM_COL32(90, 220, 255, 255), IM_COL32(190, 110, 255, 255), IM_COL32(120, 255, 160, 255), IM_COL32(255, 130, 220, 255)};
+        const float period = 3.4f;
+        for (int slot = 0; slot < 5; ++slot) {
+            const float tt = t + slot * period / 5.0f;
+            const int cyc = (int)std::floor(tt / period);
+            const float ph = tt - cyc * period;   // 0~period
+            const int id = cyc * 7 + slot * 131;
+            const ImVec2 burst(a.x + W * (0.12f + 0.76f * bgHash(id, 1)), a.y + H * (0.14f + 0.28f * bgHash(id, 2)));
+            const ImU32 col = fc[(int)(bgHash(id, 3) * 6) % 6], col2 = fc[(int)(bgHash(id, 4) * 6) % 6];
+            const float rise = 0.9f;
+            if (ph < rise) {   // 쏘아 올림: 꼬리를 남기며 올라감
+                const float u = ph / rise, e = 1 - (1 - u) * (1 - u);
+                const ImVec2 st(burst.x + W * 0.02f * (bgHash(id, 5) - 0.5f), b.y);
+                const ImVec2 cur(st.x + (burst.x - st.x) * e, st.y + (burst.y - st.y) * e);
+                const ImVec2 tail(st.x + (burst.x - st.x) * std::max(0.0f, e - 0.12f), st.y + (burst.y - st.y) * std::max(0.0f, e - 0.12f));
+                dl->AddLine(tail, cur, IM_COL32(255, 230, 190, 120), std::max(1.0f, H * 0.003f));
+                dl->AddCircleFilled(cur, std::max(1.2f, H * 0.004f), IM_COL32(255, 245, 220, 255), 8);
+                continue;
+            }
+            const float tau = ph - rise, life = period - rise, fade = std::clamp(1.0f - tau / life, 0.0f, 1.0f);
+            if (tau < 0.25f) glow(burst, H * 0.18f * (0.5f + tau * 2), col, 2.0f * (1 - tau / 0.25f), 4);   // 터지는 순간 번쩍
+            const int n = 44; const float vel = H * (0.16f + 0.08f * bgHash(id, 6));
+            for (int k = 0; k < n; ++k) {
+                const float ang = 6.2832f * k / n + bgHash(id, 8) * 0.3f;
+                const float sp = vel * (0.75f + 0.25f * bgHash(id * 3 + k, 9));
+                const float d = sp * (1.0f - std::exp(-tau * 2.2f)) / 1.0f;
+                const float gy = H * 0.05f * tau * tau;   // 떨어짐
+                const ImVec2 p(burst.x + std::cos(ang) * d, burst.y + std::sin(ang) * d + gy);
+                const float d2 = sp * (1.0f - std::exp(-std::max(0.0f, tau - 0.12f) * 2.2f));
+                const ImVec2 q(burst.x + std::cos(ang) * d2, burst.y + std::sin(ang) * d2 + H * 0.05f * std::max(0.0f, tau - 0.12f) * std::max(0.0f, tau - 0.12f));
+                const ImU32 c = (k % 2) ? col : col2;
+                const float tw = (tau > life * 0.55f) ? (0.5f + 0.5f * std::sin(t * 30 + k)) : 1.0f;   // 끝무렵 반짝반짝
+                dl->AddLine(q, p, alpha2(c, (int)(150 * fade)), std::max(1.0f, H * 0.003f));
+                dl->AddCircleFilled(p, std::max(2.0f, H * 0.009f), alpha2(c, (int)(40 * fade * tw)), 10);   // 빛 번짐
+                dl->AddCircleFilled(p, std::max(1.2f, H * 0.0042f), alpha2(c, (int)(255 * fade * tw)), 8);
+            }
+        }
+        // 도시 실루엣 + 지평선 빛
+        dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.72f), ImVec2(b.x, a.y + H * 0.86f), IM_COL32(120, 60, 140, 0), IM_COL32(120, 60, 140, 0), IM_COL32(120, 60, 140, 70), IM_COL32(120, 60, 140, 70));
+        float x = a.x; int i = 500;
+        while (x < b.x) {
+            const float bw = W * (0.03f + 0.05f * bgHash(i, 1)), bh = H * (0.04f + 0.12f * bgHash(i, 2));
+            dl->AddRectFilled(ImVec2(x, a.y + H * 0.86f - bh), ImVec2(x + bw + 1, b.y), IM_COL32(6, 4, 14, 255));
+            x += bw; ++i;
+        }
+        dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.6f), b, 0, 0, IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90));
+        return;
+    }
+    if (style == 13) {   // 비 오는 창가: 흐릿한 도시 불빛 + 유리에 맺히고 흘러내리는 빗방울
+        dl->AddRectFilledMultiColor(a, b, IM_COL32(16, 26, 48, 255), IM_COL32(20, 22, 44, 255), IM_COL32(8, 10, 22, 255), IM_COL32(10, 14, 28, 255));
+        static const ImU32 lc[] = {IM_COL32(255, 190, 90, 0), IM_COL32(255, 120, 80, 0), IM_COL32(120, 180, 255, 0), IM_COL32(255, 230, 160, 0), IM_COL32(220, 90, 140, 0)};
+        for (int i = 0; i < 26; ++i) {   // 초점이 나간 창밖 불빛
+            const ImVec2 c(a.x + W * bgHash(i, 51) + W * 0.01f * std::sin(t * 0.1f + i), a.y + H * (0.2f + 0.55f * bgHash(i, 52)));
+            const float r = H * (0.04f + 0.07f * bgHash(i, 53));
+            const float pul = 0.75f + 0.25f * std::sin(t * (0.3f + 0.4f * bgHash(i, 54)) + i);
+            glow(c, r, lc[i % 5], 2.2f * pul, 4);
+        }
+        dl->AddRectFilled(a, b, IM_COL32(30, 50, 80, 40));   // 유리 빛
+        const float dr = std::max(1.5f, H * 0.006f);
+        for (int i = 0; i < 90; ++i) {   // 맺힌 물방울 (몇 초마다 자리가 바뀜)
+            const int gen = (int)std::floor(t * 0.12f + bgHash(i, 61) * 5);
+            const int id = i * 53 + gen * 7;
+            const ImVec2 p(a.x + W * bgHash(id, 62), a.y + H * bgHash(id, 63));
+            const float r = dr * (0.5f + 1.0f * bgHash(id, 64));
+            dl->AddCircleFilled(p, r, IM_COL32(170, 200, 240, 50), 10);
+            dl->AddCircleFilled(ImVec2(p.x - r * 0.3f, p.y - r * 0.35f), r * 0.35f, IM_COL32(255, 255, 255, 110), 8);
+        }
+        for (int i = 0; i < 14; ++i) {   // 흘러내리는 물방울 + 지나간 자국
+            const float sp = 0.05f + 0.07f * bgHash(i, 71);
+            const float y = std::fmod(bgHash(i, 72) + t * sp, 1.25f) - 0.1f;
+            const float x0 = bgHash(i, 73);
+            auto xAt = [&](float yy) { return a.x + W * (x0 + 0.0018f * std::sin(yy * 23.0f + i)); };
+            const float trail = 0.12f;
+            for (int k = 0; k < 16; ++k) {
+                const float y0 = y - trail * (k + 1) / 16.0f, y1 = y - trail * k / 16.0f;
+                dl->AddLine(ImVec2(xAt(y0), a.y + y0 * H), ImVec2(xAt(y1), a.y + y1 * H), IM_COL32(190, 215, 250, (int)(32 * (1.0f - k / 16.0f))), std::max(1.0f, dr * 0.45f));
+            }
+            const ImVec2 p(xAt(y), a.y + y * H);
+            dl->AddEllipseFilled(p, ImVec2(dr * 1.1f, dr * 1.5f), IM_COL32(180, 210, 245, 90), 0.0f, 12);
+            dl->AddCircleFilled(ImVec2(p.x - dr * 0.35f, p.y - dr * 0.5f), dr * 0.4f, IM_COL32(255, 255, 255, 150), 8);
+        }
+        dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.58f), b, 0, 0, IM_COL32(0, 0, 0, 130), IM_COL32(0, 0, 0, 130));
+        return;
+    }
+    if (style == 14) {   // 오색 물결: 천천히 떠다니는 큰 색 덩어리 + 흐르는 빛 띠
+        dl->AddRectFilledMultiColor(a, b, IM_COL32(30, 10, 60, 255), IM_COL32(10, 24, 70, 255), IM_COL32(8, 30, 50, 255), IM_COL32(40, 8, 50, 255));
+        static const ImU32 bc[] = {IM_COL32(255, 80, 160, 0), IM_COL32(255, 160, 60, 0), IM_COL32(140, 90, 255, 0), IM_COL32(40, 220, 200, 0), IM_COL32(60, 140, 255, 0)};
+        for (int i = 0; i < 5; ++i) {
+            const ImVec2 c(a.x + W * (0.5f + 0.38f * std::sin(t * (0.07f + 0.02f * i) + i * 1.9f)), a.y + H * (0.42f + 0.3f * std::cos(t * (0.09f + 0.015f * i) + i * 2.7f)));
+            glow(c, H * (0.45f + 0.12f * std::sin(t * 0.2f + i)), bc[i], 2.6f, 7);
+        }
+        for (int r = 0; r < 3; ++r) {   // 흐르는 빛 띠
+            const int n = 60; ImVec2 pts[61];
+            for (int k = 0; k <= n; ++k) {
+                const float u = (float)k / n;
+                pts[k] = ImVec2(a.x + u * W, a.y + H * (0.35f + r * 0.12f + 0.08f * std::sin(u * 5.0f + t * (0.4f + 0.1f * r) + r * 2) + 0.03f * std::sin(u * 13.0f - t * 0.7f)));
+            }
+            dl->AddPolyline(pts, n + 1, IM_COL32(255, 255, 255, 18), 0, H * 0.03f);
+            dl->AddPolyline(pts, n + 1, IM_COL32(255, 255, 255, 40), 0, std::max(1.0f, H * 0.004f));
+        }
+        dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + H * 0.58f), b, 0, 0, IM_COL32(0, 0, 0, 120), IM_COL32(0, 0, 0, 120));
+        return;
+    }
     // 0 기본: 자주색 그라데이션 + 천천히 움직이는 곡선
     dl->AddRectFilledMultiColor(a, b, IM_COL32(118, 28, 82, 255), IM_COL32(84, 22, 78, 255), IM_COL32(42, 12, 52, 255), IM_COL32(70, 18, 62, 255));
     const float tt = t * 0.15f;
@@ -356,7 +526,7 @@ static void drawTjBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, int bg, bool pr
         }
         return;
     }
-    drawBgStyle(dl, a, b, bg >= 0 && bg <= 7 ? bg : 0, t);
+    drawBgStyle(dl, a, b, (bg >= 0 && bg <= 7) || (bg >= 11 && bg <= 14) ? bg : 0, t);
 }
 static void background(ImDrawList* dl, ImVec2 a, ImVec2 b, float, float) { drawTjBackground(dl, a, b, g.songMV ? 10 : g.tj.bg, false); }   // '뮤직 비디오' 곡은 그 곡의 영상
 
@@ -526,7 +696,7 @@ static void scoreRow(ImDrawList* dl, ImVec2 o, float W, float H, float al) {
         const float ss = h * 0.36f, ns = h * 0.82f;
         const int v0 = dl->VtxBuffer.Size;
         dl->AddText(FB, ss, ImVec2(b0.x + h * 0.25f, b0.y + h * 0.36f), A(IM_COL32(40, 40, 50, 255)), "SCORE");
-        char sb[256]; snprintf(sb, sizeof sb, "%.2f", g.scorer.scoreF());
+        char sb[256]; snprintf(sb, sizeof sb, "%.2f", g.scorer.liveScore(g.scoreMode));
         const float nw = FB->CalcTextSizeA(ns, FLT_MAX, 0, sb).x;
         dl->AddText(FB, ns, ImVec2(b1.x - h * 0.3f - nw, b0.y + (h - ns) / 2 - ns * 0.06f), A(IM_COL32(0, 132, 156, 255)), sb);
         shearSince(dl, v0, b0.y + h / 2, 0.15f);
@@ -553,7 +723,7 @@ static void scoreRow(ImDrawList* dl, ImVec2 o, float W, float H, float al) {
     }
     // 콤보
     {
-        char cb[256]; snprintf(cb, sizeof cb, "%03d", std::min(J.combo, 999));
+        char cb[256]; snprintf(cb, sizeof cb, "%03d", std::min(g.scorer.combo, 999));
         const float ns = H * 0.07f, ls = H * 0.034f, x = o.x + W * 0.77f, y = y0 + h / 2 - ns * 0.6f;
         const int v0 = dl->VtxBuffer.Size;
         outlinedText(dl, FB, ns, ImVec2(x, y), cb, IM_COL32(255, 140, 0, 255), IM_COL32(70, 26, 0, 255), ns * 0.06f, al);
@@ -636,8 +806,8 @@ static void finalScreen(ImDrawList* dl, ImVec2 o, float W, float H) {
         const float mw = FB->CalcTextSizeA(ms, FLT_MAX, 0, msg).x;
         outlinedText(dl, FB, ms, ImVec2(cx - mw / 2, o.y + H * 0.58f), msg, IM_COL32(255, 220, 60, 255), IM_COL32(80, 30, 0, 255), ms * 0.06f, al);
         char st[256];
-        snprintf(st, sizeof st, T("음정 %d%%     안정감 %d%%     성량 %d%%     최대 콤보 %d"), (int)std::lround(FIN.acc * 100), (int)std::lround(FIN.stab * 100),
-                 (int)std::lround(FIN.cov * 100), FIN.maxCombo);
+        snprintf(st, sizeof st, T("박자 %d%%     음정 %d%%     부른 줄 %d%%     최대 콤보 %d"), (int)std::lround(FIN.timing * 100), (int)std::lround(FIN.pitch * 100),
+                 (int)std::lround(FIN.lines * 100), FIN.maxCombo);
         textC(dl, F, H * 0.03f, cx, o.y + H * 0.69f, st, A(IM_COL32(230, 230, 240, 255)));
         std::string cnt;
         for (int i = 0; i < 5; ++i) { char b[256]; snprintf(b, sizeof b, "%s%s %d", i ? "   " : "", kGrade[i], FIN.counts[i]); cnt += b; }
@@ -714,11 +884,13 @@ static void controls(float W, float H, float slide) {   // slide: 0 = 다 보임
         dl->AddText(ImVec2(px(22), y0 + (bh - ts.y) / 2 + px(1)), C_TEXT, tt.c_str());
     }
     // 가운데: 재생 · 다음 · 키 · 템포 · 녹화
-    const float groupW = px(38 + 6 + 38 + 22 + 38 + 6 + 84 + 6 + 38 + 22 + 30 + 38 + 40 + 38 + 22 + 40 + 38 + 52 + 38 + 22 + 38);
+    const float groupW = px(38 + 6 + 38 + 6 + 38 + 22 + 38 + 6 + 84 + 6 + 38 + 22 + 30 + 38 + 40 + 38 + 22 + 40 + 38 + 52 + 38 + 22 + 38);
     const float rightW = px(96 + 8 + 116 + 8 + 96 + 8 + 110) + px(22);
     const float gx = std::clamp((W - groupW) / 2, px(130), std::max(px(130), W - rightW - px(20) - groupW));
     ImGui::SetCursorScreenPos(ImVec2(gx, by));
     if (IconButton("tjplay", g.song.playing ? IC_PAUSE : IC_PLAY, 38, true, T("재생 / 일시정지 (Space)"))) act::togglePlay();
+    ImGui::SameLine(0, px(6));
+    if (IconButton("tjprev", IC_PREV, 38, false, T("이전 곡 (P) · 3초 넘게 재생했으면 처음부터"))) act::prevSong();
     ImGui::SameLine(0, px(6));
     if (IconButton("tjnext", IC_NEXT, 38, false, T("다음 곡 (N)"))) act::nextSong();
     ImGui::SameLine(0, px(22));
@@ -769,6 +941,8 @@ static void controls(float W, float H, float slide) {   // slide: 0 = 다 보임
     if (Button(T("나가기  Esc"), true, 110, 38)) act::setTjMode(false);
 }
 
+#include "gui_js.inl"
+
 }  // namespace tjm
 
 // 노래방 모드 전체 화면
@@ -809,9 +983,16 @@ static void DrawTJMode() {
     }
     // 판정 갱신 + 끝난 곡 점수 잡기
     J.feed();
+    TT.feed();
+    // 판정 표시 (PERFECT~BAD): 박자 채점의 가사 단위 판정
+    for (const auto& e : g.scorer.takeEvents()) { J.lastGrade = e.grade; J.gradeAt = act::now(); }
+    const bool js = g.lyrics.style == 3;   // JS 가사 스타일 → JS 화면 (제목 화면·가사 화면, 모든 언어)
+    const bool jsHud = jsStyle();          // JS 채점 화면(音程·こぶし…)·점수 화면은 일본어 화면일 때만, 다른 언어는 TJ 채점 화면
     if (g.finalScore >= 0 && prevFinal < 0) {
-        FIN.show = true; FIN.at = act::now(); FIN.score = g.finalScore; FIN.acc = g.finalAcc; FIN.stab = g.finalStab; FIN.cov = g.finalCov;
-        FIN.maxCombo = J.maxCombo; for (int i = 0; i < 5; ++i) FIN.counts[i] = J.counts[i];
+        FIN.show = true; FIN.at = act::now(); FIN.score = g.finalScore; FIN.timing = g.finalTiming; FIN.pitch = g.finalPitch; FIN.lines = g.finalLines;
+        FIN.maxCombo = g.scorer.maxCombo; for (int i = 0; i < 5; ++i) FIN.counts[i] = g.scorer.counts[i];
+        for (int i = 0; i < 3; ++i) FIN.tech[i] = TT.counts[i];
+        FIN.jsScore = jsScore(g.finalScoreF, FIN.tech);
     }
     prevFinal = g.finalScore;
 
@@ -820,6 +1001,9 @@ static void DrawTJMode() {
     background(dl, o, ImVec2(W, H), W, H);
     const SongInfo si = songInfo();
 
+    auto card = [&](float al, const SongInfo& s, const std::string& tag, bool loading, bool idle = false) {
+        if (js) jsTitleCard(dl, o, W, H, al, s, tag, loading, idle); else titleCard(dl, o, W, H, al, s, tag, loading, idle);
+    };
     bool drawLyricsTop = false;
     float tjLyricsA = 1.0f;
     if (!g.song.loaded) {
@@ -829,7 +1013,7 @@ static void DrawTJMode() {
             s2.title = g.song.title.empty() ? g.song.loadMsg : cleanTitle(g.song.title, true);
             std::lock_guard<std::mutex> lk(g.qmx);
             for (auto& q : g.queue) if (q.st == QueueItem::Downloading || q.st == QueueItem::Waiting) { if (s2.title.empty()) s2.title = q.title; break; }
-            titleCard(dl, o, W, H, 1.0f, s2, g.song.loadMsg, true);
+            card(1.0f, s2, g.song.loadMsg, true);
         } else {
             bool downloading = false; std::string dlTitle, dlStage; float prog = 0;
             {
@@ -839,10 +1023,10 @@ static void DrawTJMode() {
             if (downloading) {
                 s2.title = dlTitle; s2.artist.clear(); s2.source = "YouTube";
                 char b[256]; snprintf(b, sizeof b, "%s  %d%%", dlStage.empty() ? T("받는 중") : dlStage.c_str(), (int)std::lround(prog * 100));
-                titleCard(dl, o, W, H, 1.0f, s2, b, true);
+                card(1.0f, s2, b, true);
             } else {
                 s2.title = T("노래할 곡을 골라 주세요"); s2.artist.clear(); s2.source.clear(); s2.number = 0;
-                titleCard(dl, o, W, H, 1.0f, s2, T("일반 화면에서 곡을 추가하면 여기서 바로 시작합니다"), true, true);
+                card(1.0f, s2, T("일반 화면에서 곡을 추가하면 여기서 바로 시작합니다"), true, true);
             }
         }
     } else {
@@ -857,10 +1041,13 @@ static void DrawTJMode() {
         const float cardA = quickStart ? 0.0f : (float)std::clamp((cardEnd - pos) / 0.6, 0.0, 1.0);
         const float hudA = 1.0f - cardA;
         if (hudA > 0.01f) {
-            topBar(dl, o, W, H, hudA, si);
+            if (!js) topBar(dl, o, W, H, hudA, si);   // JS 화면은 현재곡 막대 없음
             if (g.tj.liveScore) {   // 실시간 채점 (기본 꺼짐, S 키) — 꺼도 판정은 계속 모아 곡 끝 점수 화면에 씀
-                pitchLane(dl, o, W, H, hudA);
-                scoreRow(dl, o, W, H, hudA);   // 음정 칸 위에 그려서 '실시간 채점' 글자가 가려지지 않게
+                if (jsHud) jsScoreHud(dl, o, W, H, hudA);
+                else {
+                    pitchLane(dl, o, W, H, hudA);
+                    scoreRow(dl, o, W, H, hudA);   // 음정 칸 위에 그려서 '실시간 채점' 글자가 가려지지 않게
+                }
             }
             // 간주 표시
             if (Ld && Ld->synced) {
@@ -873,11 +1060,11 @@ static void DrawTJMode() {
                     // 위 가사 줄(큰 가사·후리가나 포함) 바로 위에 — 가사와 겹치지 않게
                     const float lyTop = gTjLyricsTop > 0 ? gTjLyricsTop : H * 0.60f;
                     const float y = std::max(H * 0.16f, std::min(H * 0.635f, lyTop - s * 1.9f));
-                    outlinedText(dl, FB, s, ImVec2(W / 2 - w / 2, y), b, IM_COL32(255, 255, 255, 255), IM_COL32(18, 30, 92, 255), s * 0.06f, hudA);
+                    outlinedText(dl, FB, s, ImVec2(W / 2 - w / 2, y), b, IM_COL32(255, 255, 255, 255), js ? IM_COL32(16, 16, 20, 255) : IM_COL32(18, 30, 92, 255), s * (js ? 0.09f : 0.06f), hudA);
                 }
             }
         }
-        titleCard(dl, o, W, H, cardA, si, std::string(), false);
+        card(cardA, si, std::string(), false);
         drawLyricsTop = hudA > 0.01f;
         // 가사는 제목 카드가 사라지기 시작할 때부터 1초 동안 서서히 나타남
         tjLyricsA = quickStart ? 1.0f : smooth01((float)((pos - (cardEnd - 0.6)) / 1.0));
@@ -891,7 +1078,7 @@ static void DrawTJMode() {
         DrawLyrics(ImVec2(0, H * 0.60f), ImVec2(W, H - barHeight()), true, true);
         fadeVtx(dl, v0, tjLyricsA);
     }
-    if (FIN.show) finalScreen(dl, o, W, H);
+    if (FIN.show) { if (jsHud) jsFinalScreen(dl, o, W, H); else finalScreen(dl, o, W, H); }
     // 조작 막대 (맨 아래 고정): 5초 동안 가만히 있으면 아래로 스르르 숨고, 커서를 화면 아래쪽에 대면 다시 올라옴
     static double lastMove = -10;
     if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || ImGui::IsMouseClicked(0)) lastMove = act::now();

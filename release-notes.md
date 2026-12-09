@@ -1,12 +1,19 @@
-## KaraEnv 2.40 — 다국어 지원
+## KaraEnv 2.41 — 채점 · JS 스타일 · 가타카나 읽기
 
-- 화면 언어를 고를 수 있어요: 한국어(기본) · English · 日本語 · 简体中文 · 繁體中文 (설정 → 언어). 메뉴·버튼·알림·도움말이 모두 바뀝니다.
-- 중국어 가사는 간체·번체를 가려 중국어 전용 글꼴로 그립니다. 일본어 가사는 일본어 글꼴로 그려요.
-- 글꼴을 무료 오픈 글꼴 Noto Sans CJK(SIL OFL)로 바꿨습니다. 어느 PC에서나 같은 모습으로 보여요.
-- 왼쪽 아래 스위치 이름을 VOCAL EFFECT로 바꿨습니다.
-- 라이트 모드에서 첫 소절 싱크 막대의 버튼이 잘 보이게 고쳤습니다.
-- 노래방 모드의 '실시간 채점' 글자가 음정 칸에 가려지지 않게 고쳤습니다.
+- 채점을 실제 노래방처럼 바꿨어요: 가사 단어마다 제때 소리를 냈는지, 그 길이 동안 이어 냈는지로 채점하고 음정은 가산점으로 줍니다. 안 부르는 줄은 점수에 넣지 않아 점수가 그대로 멈추고, 간주에서 낸 소리는 영향이 없어요.
+- 채점 모드: 설정 → 채점에서 상냥함(80점부터) · 보통(60점부터) · 엄격함(랜덤 없음).
+- 새 가사 스타일 JS: 흰 글자 · 두꺼운 검정 테두리 · 빨강으로 칠함. 노래방 모드의 제목 화면 · 가사 화면도 JS 모양이 되고, 일본어 화면에서는 音程 · こぶし · しゃくり · ビブラート 채점 화면과 기교 가산점이 붙어요.
+- 일본어 화면에서 한국어 · 영어 가사 위에 가타카나 읽기를 붙입니다 (영어는 CMU 발음 사전 사용).
+- 実は · こんにちは · では 처럼 は가 붙어 한 낱말이 된 말의 한글 독음을 '와'로 고쳤어요 (지츠하 → 지츠와).
+- 가사 편집: 「漢字」처럼 괄호로 묶인 말은 한 단어로, 글자로 나누면 「漢 · 字」로 나눕니다. 탭 싱크 중에 줄 재생 버튼을 누르면 그 줄을 탭하기 전으로 되돌리고 다시 들어요.
+- 이전 곡 버튼과 P 키를 더했어요 (3초 넘게 재생했으면 지금 곡을 처음부터).
+- 노래방 모드 배경 4가지를 더했어요: 네온 시티 · 불꽃놀이 · 비 오는 창가 · 오색 물결.
+- 가사 테두리를 부드럽게 그립니다.
+- 높은 배율에서 창을 줄였을 때 사이드바가 겹치지 않게 고쳤어요. 설정의 유튜브 도구 · 단축키 카드 높이를 맞췄어요.
 
-## Languages
+## What's new in 2.41
 
-The interface is now available in Korean, English, Japanese, Simplified Chinese and Traditional Chinese (Settings → Language), and the app uses the free Noto Sans CJK fonts (SIL OFL 1.1).
+- Karaoke-machine-style scoring: timing against the lyrics, with pitch as a bonus. Kind / Normal / Strict modes (Settings → Score).
+- New JS lyric style and JS karaoke screens; with the Japanese UI it adds a technique-scoring screen (kobushi, shakuri, vibrato).
+- Katakana readings above Korean and English lyrics in the Japanese UI (English uses the CMU Pronouncing Dictionary, BSD-2-Clause).
+- Previous-song button (P), four new karaoke backgrounds, smoother lyric outlines, sidebar no longer overlaps on small windows at high scale.

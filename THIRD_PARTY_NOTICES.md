@@ -26,6 +26,9 @@ MeCab은 일본어 가사를 형태소로 나눠 한글 독음과 후리가나�
 |---|---|---|---|
 | IPADIC 2.7.0 (MeCab용 일본어 사전, `dic/ipadic`, MeCab 형식으로 컴파일) | NAIST / ICOT 라이선스 (저작권 표시와 "NO WARRANTY" 조항을 함께 배포하는 조건으로 자유 배포) | © 2000-2003 Nara Institute of Science and Technology, ICOT Free Software | `dic/ipadic/COPYING`, `LICENSES/IPADIC-COPYING.txt` |
 | 한자 음독·훈독 표 (`dic/kanji_readings.tsv`) | **CC BY-SA 4.0** | [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), Electronic Dictionary Research and Development Group (EDRDG) | `dic/KANJIDIC_LICENSE.txt`, `LICENSES/KANJIDIC2-LICENSE.txt` |
+| 영어 발음 사전 (`dic/cmudict.txt`) | BSD 2-Clause | [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), © 1993-2015 Carnegie Mellon University | `dic/cmudict-LICENSE.txt`, `LICENSES/CMUdict-LICENSE.txt` |
+
+`cmudict.txt`는 CMUdict에서 주석과 같은 낱말의 다른 발음을 뺀 것입니다. 일본어 화면에서 영어 가사 위에 가타카나 읽기를 붙이는 데 씁니다.
 
 `kanji_readings.tsv`는 KANJIDIC2의 음독·훈독만 뽑아 형식을 바꾼 것입니다(음독은 히라가나로, 훈독의 오쿠리가나 표시 정리). SKIP 코드, 사각호마 등 KANJIDIC2 라이선스 8절의 별도 조건이 붙은 항목은 쓰지 않았습니다. 이 표는 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 조건 그대로 다시 쓸 수 있습니다. 이 데이터 파일은 프로그램 코드와 따로 있는 파일이라, ShareAlike 조건은 이 표에만 적용되고 KaraEnv 코드의 MIT 라이선스에는 영향을 주지 않습니다.
 

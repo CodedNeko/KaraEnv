@@ -52,6 +52,7 @@ void appLog(const std::string& msg);   // japanese_win.cpp
 #include "video_ff.h"
 #include "winapp.h"
 #include "updater.h"
+#include "../katakana.h"
 #include "../version.h"
 #include "../i18n.h"
 
@@ -319,8 +320,13 @@ static void swapTrack(Track* nt, uint64_t pos) {
 }
 
 static void finalizeScore() {
-    if (g.scoring && g.scorer.voicedSec() > 8.0) {
-        g.finalScore = g.scorer.score(); g.finalAcc = g.scorer.accuracy(); g.finalStab = g.scorer.stability(); g.finalCov = g.scorer.coverage();
+    // 곡이 끝났으면 남은 가사 단위까지 판정, 도중에 바꿨으면 지금까지만
+    g.scorer.finishAll(gPlayer.ended ? 1e9 : g.song.posSec - g.lyrics.offset);
+    const bool enough = g.scorer.hasBeat() ? g.scorer.countedUnits() >= 8 : g.scorer.voicedSec > 8.0;
+    if (g.scoring && g.scorer.started() && enough) {
+        g.finalScoreF = g.scorer.finalScoreF(g.scoreMode, (uint32_t)(g.song.queueId * 7919 + (int)(act::now() * 1000)));
+        g.finalScore = (int)std::lround(g.finalScoreF);
+        g.finalTiming = g.scorer.timing(); g.finalPitch = g.scorer.pitch(); g.finalLines = g.scorer.linesSung();
     }
     g.scoring = false;
 }
@@ -776,6 +782,21 @@ void act::nextSong() {
     }
     if (next >= 0) act::playQueue(next); else g.notify(T("다음 곡이 없습니다"));
 }
+void act::prevSong() {
+    g.tj.nextAt = 0;
+    // 음악 플레이어처럼: 곡을 3초 넘게 들었으면 지금 곡 처음으로, 아니면 예약 목록의 이전 곡
+    if (g.song.loaded && g.song.posSec > 3.0) { act::seek(0); g.notify(T("처음부터 다시")); return; }
+    int prev = -1;
+    {
+        std::lock_guard<std::mutex> lk(g.qmx);
+        int cur = -1;
+        for (size_t i = 0; i < g.queue.size(); ++i) if (g.queue[i].id == g.song.queueId) cur = (int)i;
+        for (int i = cur - 1; i >= 0; --i) if (g.queue[i].st == QueueItem::Ready) { prev = g.queue[i].id; break; }
+    }
+    if (prev >= 0) act::playQueue(prev);
+    else if (g.song.loaded) { act::seek(0); g.notify(T("이전 곡이 없어 처음부터 다시")); }
+    else g.notify(T("이전 곡이 없습니다"));
+}
 void act::seek(double origSec) {
     Track* t = gPlayer.track.load();
     if (!t || !g.song.loaded) return;
@@ -1064,13 +1085,25 @@ static void updateFrame() {
     // 음정 기록 + 점수
     PitchFrame pf;
     static double lastT = 0;
+    static std::vector<PitchPoint> fresh; fresh.clear();
     while (gVoice.pitchQ.pop(&pf, 1)) {
         const double tt = pf.sample / (double)g.st.sr;
-        const double dt = std::clamp(tt - lastT, 0.0, 0.05); lastT = tt;
         PitchPoint pp{tt, pf.inMidi, pf.outMidi, pf.levelDb};
-        g.pitch.push_back(pp);
-        if (g.scoring && s.playing && !s.starved) g.scorer.add(pp, g.songScale, dt);
+        g.pitch.push_back(pp); fresh.push_back(pp);
         g.pitchNow = tt;
+    }
+    // 박자 채점: 각 음정 점이 곡(가사)의 어느 시각에 부른 소리인지 — 지금 재생 위치에서 거슬러 올라가고, 왕복 지연만큼 당김
+    if (!fresh.empty()) {
+        const double tLast = fresh.back().t, lat = g.st.estLatencyMs / 1000.0, tempo = g.song.tempo > 0 ? g.song.tempo : 1.0;
+        const float myKey = std::clamp(g.p.keyShift.load(), -12.0f, 12.0f);   // '내 목소리 키'를 바꾸기 전의 실제 음으로 채점
+        for (const auto& pp : fresh) {
+            const double dt = std::clamp(pp.t - lastT, 0.0, 0.05); lastT = pp.t;
+            if (!(g.scoring && s.playing && !s.starved)) continue;
+            const double songT = s.posSec - (tLast - pp.t + lat) * tempo - g.lyrics.offset;
+            const float m = (pp.inMidi > 0 && pp.levelDb > -45) ? pp.inMidi - myKey : 0.0f;
+            const bool present = m > 0 || pp.levelDb > -32;   // 음정이 안 잡혀도 큰 소리(랩·자음)면 부른 것으로
+            g.scorer.add(g.lyrics.data.get(), songT, m, present, dt);
+        }
     }
     while (!g.pitch.empty() && g.pitchNow - g.pitch.front().t > 10.0) g.pitch.pop_front();
     // 녹음
@@ -1612,6 +1645,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     cleanOrphanMedia();   // 예약 목록에서 지운 곡의 받은 파일
     cleanThumbCache();
     upd::cleanup();       // 지난 업데이트가 남긴 파일
+    kara::kata::cmuPath() = plat::dataDir() / L"dic" / L"cmudict.txt";   // 영어 가사 가타카나 읽기 사전 (처음 쓸 때 읽음)
     if (cmdLine && wcsstr(cmdLine, L"--updated")) {
         g.upd.justUpdated = true;
         g.notify(trf("KaraEnv %s로 업데이트했어요", KARAENV_VERSION), 6);

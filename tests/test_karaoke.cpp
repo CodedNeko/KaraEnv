@@ -1,4 +1,5 @@
 #include "../src/karaoke.h"
+#include "../src/beat_score.h"
 #include <chrono>
 #include <cstdio>
 #include <random>
@@ -107,20 +108,19 @@ int main() {
         printf("[녹음] %.2f초, mix.wav %ld bytes\n", rec.seconds(), sz);
         check(std::fabs(rec.seconds() - 2.0) < 0.01 && sz == 44 + (long)(rec.seconds() * sr * 8), "WAV 기록");
     }
-    // 6. 점수
+    // 6. 점수 (박자 채점은 test_beat_score.cpp — 여기선 싱크 가사가 없을 때의 음정 채점)
     {
-        Scale sc; sc.root = 0; sc.type = SCALE_MAJOR;
-        Scorer good, bad; good.reset(); bad.reset();
+        BeatScorer good, bad; good.reset(); bad.reset();
         std::mt19937 r2(5); std::normal_distribution<float> nz(0, 1);
         for (int i = 0; i < 250 * 60; ++i) {
             const double t = i * 0.004; const bool sing = std::fmod(t, 4.0) < 2.5;
             static const int sn[4] = {60, 62, 64, 65}; const float note = (float)sn[(i / 200) % 4];
-            PitchPoint pg{t, sing ? note + 0.05f * nz(r2) : 0, 0, -20};
-            PitchPoint pb{t, sing ? note + 0.45f + 0.2f * nz(r2) : 0, 0, -20};
-            good.add(pg, sc, 0.004); bad.add(pb, sc, 0.004);
+            const float mg = sing ? note + 0.05f * nz(r2) : 0, mb = sing ? note + 0.45f + 0.2f * nz(r2) : 0;
+            good.add(nullptr, t, mg, mg > 0, 0.004); bad.add(nullptr, t, mb, mb > 0, 0.004);
         }
-        printf("[점수] 정확히 부름 %d점 (정확 %.2f 안정 %.2f 성량 %.2f) / 음이탈 %d점\n", good.score(), good.accuracy(), good.stability(), good.coverage(), bad.score());
-        check(good.score() >= 90 && bad.score() < 60, "점수 구분");
+        const float gs = good.liveScore(SCORE_STRICT), bs = bad.liveScore(SCORE_STRICT);
+        printf("[점수] 정확히 부름 %.1f점 (음정 %.2f) / 음이탈 %.1f점\n", gs, good.pitch(), bs);
+        check(gs >= 90 && bs < 60, "점수 구분 (싱크 가사 없음: 음정만)");
     }
     printf(fails ? "\n실패 %d건\n" : "\n모두 통과\n", fails);
     return fails;

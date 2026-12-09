@@ -79,6 +79,22 @@ static void restore(std::vector<Snap>& from, std::vector<Snap>& to) {
     from.pop_back();
     committed = lines; dirty = previewDirty = true; utap = -1; kLine = -1; lastSel = -2;
 }
+// 탭하는 중 되돌리기: 곡이 재생되는 동안 탭(줄 탭·줄 안 탭·K 싱크)으로 바꾼 줄마다, 바꾸기 전 모습
+//  그 줄의 재생 버튼을 누르면 이 모습으로 되돌리고 다시 들음. 곡을 멈추거나 줄 수가 바뀌면 잊음
+static std::map<int, Line> tapSnaps;
+static void tapSnap(int i) { if (i >= 0 && i < (int)lines.size() && !tapSnaps.count(i)) tapSnaps[i] = lines[i]; }
+static bool revertTapped(int i) {
+    const auto it = tapSnaps.find(i);
+    if (it == tapSnaps.end() || i >= (int)lines.size()) return false;
+    undoStack.push_back({lines, sel}); redoStack.clear();   // 되돌린 것도 Ctrl+Z 로 다시 살릴 수 있게
+    lines[i] = it->second; tapSnaps.erase(it);
+    committed = lines;
+    if (kLine == i) kLine = -1;
+    kUnit = kMora = 0;
+    if (utap >= 0 && sel == i) utap = 0;   // 줄 안 탭은 처음 단위부터 다시
+    dirty = previewDirty = true;
+    return true;
+}
 static void undo() { restore(undoStack, redoStack); }
 static void redo() { restore(redoStack, undoStack); }
 
@@ -161,6 +177,7 @@ static void fromText(const std::string& txt) {
 static double nowForTap() { return g.song.posSec - g.st.estLatencyMs / 1000.0 - 0.10; }   // 출력 지연 + 반응 시간 보정
 static void tapNow() {
     if (sel < 0 || sel >= (int)lines.size() || !g.song.loaded) return;
+    tapSnap(sel);
     moveLine(lines[sel], nowForTap());
     dirty = true; previewDirty = true;
     if (sel + 1 < (int)lines.size()) ++sel;
@@ -203,6 +220,52 @@ static std::vector<Furi> currentFuri(const Line& e) {
     if (!e.autoFuriAnn.empty() && plainFromAnnotated(e.autoFuriAnn, &f) == tx) return f;
     return {};
 }
+// 후리가나를 한자마다 나눠 본 것 (学校/がっこう → 学/がっ, 校/こう). 못 나누면 덩어리 그대로
+static std::vector<Furi> perKanjiFuri(const Line& e) {
+    const std::string tx = trim(e.text);
+    std::vector<Furi> out;
+    for (const Furi& f : currentFuri(e)) {
+        std::vector<uint32_t> cps; std::vector<uint32_t> offs;
+        for (size_t i = f.start; i < f.start + f.len && i < tx.size();) { offs.push_back((uint32_t)i); cps.push_back(u8next(tx, i)); }
+        std::vector<std::string> parts;
+        bool allKanji = cps.size() >= 2; for (uint32_t c : cps) if (!isKanji(c)) allKanji = false;
+        if (allKanji && kara::splitRunReading(cps, toHiragana(f.kana), parts) && parts.size() == cps.size()) {
+            for (size_t k = 0; k < cps.size(); ++k) {
+                const uint32_t st = offs[k], en = k + 1 < offs.size() ? offs[k + 1] : f.start + f.len;
+                out.push_back({st, en - st, parts[k]});
+            }
+        } else out.push_back(f);
+    }
+    return out;
+}
+// 여는 괄호·따옴표 (뒤 글자에 붙음) / 닫는 괄호·따옴표 (앞 글자에 붙음)
+static bool isOpenMark(uint32_t c) {
+    return c == 0x300C || c == 0x300E || c == 0xFF08 || c == 0x3010 || c == 0x3008 || c == 0x300A || c == 0x3014 || c == 0x301D ||
+           c == 0x201C || c == 0x2018 || c == '(' || c == '[' || c == '{';
+}
+static bool isCloseMark(uint32_t c) {
+    return c == 0x300D || c == 0x300F || c == 0xFF09 || c == 0x3011 || c == 0x3009 || c == 0x300B || c == 0x3015 || c == 0x301F ||
+           c == 0x201D || c == 0x2019 || c == ')' || c == ']' || c == '}';
+}
+static bool attachPrev(uint32_t c);
+// 괄호 「…」 를 한 덩어리로: 여는 괄호만 있는 조각은 뒤에, 닫는 괄호·문장부호만 있는 조각은 앞에, 괄호가 안 닫힌 조각은 닫힐 때까지 이어 붙임
+static std::vector<std::string> groupBrackets(const std::vector<std::string>& in) {
+    auto only = [](const std::string& p, bool open) {
+        bool any = false;
+        for (size_t i = 0; i < p.size();) { const uint32_t c = u8next(p, i); if (c == ' ' || c == 0x3000) continue; if (open ? !isOpenMark(c) : !(isCloseMark(c) || attachPrev(c))) return false; any = true; }
+        return any;
+    };
+    std::vector<std::string> out; std::string pending; int depth = 0;
+    for (const std::string& p : in) {
+        if (depth > 0 && !out.empty()) { out.back() += p; }
+        else if (only(p, true)) { pending += p; continue; }
+        else if (only(p, false) && !out.empty()) out.back() += p;
+        else { out.push_back(pending + p); pending.clear(); }
+        for (size_t i = 0; i < p.size();) { const uint32_t c = u8next(p, i); if (isOpenMark(c)) ++depth; else if (isCloseMark(c) && depth > 0) --depth; }
+    }
+    if (!pending.empty()) { if (out.empty()) out.push_back(pending); else out.back() += pending; }
+    return out;
+}
 // 줄 안 싱크 단위 만들기: 단어(띄어쓰기) 또는 글자(작은 가나·ー·문장부호·공백은 앞 글자에 붙임)
 static bool attachPrev(uint32_t c) {
     static const uint32_t small[] = {0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x308E, 0x30A1, 0x30A3, 0x30A5,
@@ -218,7 +281,7 @@ static void makeUnits(int i, bool chars) {
     std::vector<std::string> parts;
     if (chars) {
         // 후리가나가 붙은 한자 덩어리(明日)와 영어 단어(summer)는 한 단위, 작은 가나·っ·ん·ー·기호·공백은 앞 단위에 붙음
-        const std::vector<Furi> fu = currentFuri(e);
+        const std::vector<Furi> fu = perKanjiFuri(e);   // 숙어는 한자마다 나눠지면 한 글자씩 (「漢字」 → 「漢 · 字」)
         std::string pending;
         auto push = [&](const std::string& p) { parts.push_back(pending + p); pending.clear(); };
         for (size_t p = 0; p < tx.size();) {
@@ -231,15 +294,28 @@ static void makeUnits(int i, bool chars) {
                 size_t q = p; while (q < tx.size() && (unsigned char)tx[q] < 0x80 && (std::isalnum((unsigned char)tx[q]) || tx[q] == '\'')) ++q;
                 push(tx.substr(st, q - st)); p = q; continue;
             }
-            const bool attach = attachPrev(c) || c == 0x3093 || c == 0x30F3;   // ん 도 앞 글자에 (받침)
+            if (isOpenMark(c)) { pending += ch; continue; }                    // 여는 괄호는 뒤 글자에: 「漢
+            const bool attach = attachPrev(c) || isCloseMark(c) || c == 0x3093 || c == 0x30F3;   // ん 도 앞 글자에 (받침), 닫는 괄호도: 字」
             if (attach) { if (parts.empty()) pending += ch; else parts.back() += ch; continue; }
             push(ch);
         }
         if (!pending.empty()) { if (parts.empty()) parts.push_back(pending); else parts.back() += pending; }
     } else {
-        std::string cur;
-        for (char c : tx) { cur += c; if (c == ' ') { parts.push_back(cur); cur.clear(); } }
-        if (!cur.empty()) parts.push_back(cur);
+        // 일본어 줄: 띄어쓰기가 없어도 문절(낱말 + 뒤 조사) 단위로. 괄호 「…」 는 한 낱말로 묶음
+        std::vector<JpToken> toks; std::vector<kara::RubySeg> segs;
+        if (hasKana(tx) && mecabAnalyze(tx, toks) && kara::phraseSegments(tx, toks, segs) && segs.size() > 1) {
+            std::vector<std::string> raw;
+            for (auto& sg : segs) {
+                const bool space = trim(sg.text).empty();
+                if (space && !raw.empty()) raw.back() += sg.text; else raw.push_back(sg.text);
+            }
+            parts = groupBrackets(raw);
+        } else {
+            std::string cur;
+            for (char c : tx) { cur += c; if (c == ' ') { parts.push_back(cur); cur.clear(); } }
+            if (!cur.empty()) parts.push_back(cur);
+            parts = groupBrackets(parts);
+        }
     }
     if (parts.empty()) return;
     const double a = e.t, b = endOf(i);
@@ -284,6 +360,7 @@ static void kTap() {
         act::togglePlay();
         return;
     }
+    if (kLine != sel) tapSnap(sel);
     Line& e = lines[sel];
     if (kLine != sel) {
         if (trim(e.text).empty()) { if (sel + 1 < (int)lines.size()) { ++sel; lastSel = -2; } return; }
@@ -321,7 +398,7 @@ static void kTap() {
 
 // 단위마다 K 를 누를 음절 수와 그 소리: 싱크용 발음(한글)이 있으면 그 글자 수, 한자는 후리가나, 가나·한글은 글자, 영어는 음절 추정
 static void computeMorae(Line& e) {
-    const std::vector<Furi> fu = currentFuri(e);
+    const std::vector<Furi> fu = perKanjiFuri(e);
     std::string joined; for (auto& u : e.units) joined += u.text;
     size_t lead = 0; while (lead < joined.size() && joined[lead] == ' ') ++lead;
     size_t off = 0;
@@ -391,6 +468,7 @@ static bool pronFocus = false;                      // 다음 프레임에 싱�
 // 줄 안 탭 싱크: Space 마다 다음 단위의 시작, 마지막엔 줄 끝
 static void tapUnit() {
     if (sel < 0 || sel >= (int)lines.size() || utap < 0) return;
+    tapSnap(sel);
     Line& e = lines[sel];
     const double t = std::max(0.0, nowForTap());
     if (utap < (int)e.units.size()) {
@@ -486,7 +564,14 @@ static void detailPanel(int i) {
     at(x + px(4), ry); if (Button("+0.05##en", false, 54, 32)) nudgeEnd(0.05); next();
     at(x + px(4), ry); if (Button(T("지금##en"), false, 0, 32)) { e.end = std::max(nowForTap(), (e.units.empty() ? e.t : e.units.back().t) + 0.05); dirty = previewDirty = true; } next();
     at(x + px(4), ry); if (Button(T("자동##en"), false, 0, 32)) { e.end = -1; dirty = previewDirty = true; } next();
-    at(x + px(18), ry); if (Button(T("이 줄 듣기"), true, 0, 32)) { act::seek(std::max(0.0, e.t - 1.0)); if (!g.song.playing) act::togglePlay(); } next();
+    at(x + px(18), ry);
+    if (Button(T("이 줄 듣기"), true, 0, 32)) {
+        const bool rev = revertTapped(i);   // 탭하는 중이면 탭하기 전 모습으로
+        if (rev) g.notify(T("탭하기 전으로 되돌리고 줄 앞부터 다시 들어요"));
+        act::seek(std::max(0.0, lines[i].t - (rev ? 2.0 : 1.0))); if (!g.song.playing) act::togglePlay();
+    }
+    if (ImGui::IsItemHovered() && tapSnaps.count(i)) ImGui::SetTooltip(T("탭하는 중이라 누르면 이 줄을 탭하기 전으로 되돌리고 다시 들어요 (Ctrl+Z 로 취소)"));
+    next();
     at(x + px(12), ry + px(5)); Toggle("loopline", &loopLine); next();
     label(x + px(8), ry, px(32), loopLine ? C_WHITE : C_DIM, T("구간 반복"));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(T("이 줄 끝을 지나면 줄 시작 1초 전으로 돌아가 계속 반복합니다"));
@@ -613,7 +698,7 @@ static void detailPanel(int i) {
         at(x + px(16), ry);
         if (Button(on ? T("줄 안 탭 멈추기") : T("줄 안 탭 싱크"), !on, 0, 32)) {
             if (on) utap = -1;
-            else { if (!unitsValid(e)) makeUnits(i, !std::any_of(e.text.begin(), e.text.end(), [](char c) { return c == ' '; }) || hasKana(e.text)); utap = 0; act::seek(std::max(0.0, e.t - 2.0)); if (!g.song.playing) act::togglePlay(); }
+            else { tapSnap(i); if (!unitsValid(e)) makeUnits(i, !std::any_of(e.text.begin(), e.text.end(), [](char c) { return c == ' '; }) || hasKana(e.text)); utap = 0; act::seek(std::max(0.0, e.t - 2.0)); if (!g.song.playing) act::togglePlay(); }
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(T("줄 2초 전부터 재생됩니다. 단어/글자가 시작될 때마다 Space,\n마지막 단위가 끝나는 순간 한 번 더 Space 를 누르면 줄 끝이 정해집니다."));
         next();
@@ -1169,7 +1254,12 @@ static void LyricsEditorPopup() {
                     x += readW + gap;
                 }
                 ImGui::SetCursorScreenPos(ImVec2(x, a.y + (rowH - px(32)) / 2));
-                if (IconButton("pl", IC_PLAY, 32, false, T("이 줄부터 듣기")) && e.t >= 0) { sel = i; act::seek(std::max(0.0, e.t - 1.5)); if (!g.song.playing) act::togglePlay(); }
+                if (IconButton("pl", IC_PLAY, 32, false, tapSnaps.count(i) ? T("탭하기 전으로 되돌리고 이 줄부터 다시 듣기") : T("이 줄부터 듣기")) && e.t >= 0) {
+                    sel = i;
+                    const bool rev = revertTapped(i);
+                    if (rev) g.notify(T("탭하기 전으로 되돌리고 줄 앞부터 다시 들어요"));
+                    act::seek(std::max(0.0, lines[i].t - (rev ? 2.0 : 1.5))); if (!g.song.playing) act::togglePlay();
+                }
                 ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + rowH + px(4)));
                 ImGui::Dummy(ImVec2(0, 0));
                 ImGui::PopID();
@@ -1215,11 +1305,12 @@ static void LyricsEditorPopup() {
         // 구간 반복: 선택한 줄 끝을 지나면 줄 시작 1초 전으로
         if (loopLine && tab == 0 && sel >= 0 && sel < (int)lines.size() && lines[sel].t >= 0 && g.song.playing && g.song.posSec > endOf(sel) + 0.5)
             act::seek(std::max(0.0, lines[sel].t - 1.0));
+        { static size_t nLines = 0; if (!g.song.playing || lines.size() != nLines) tapSnaps.clear(); nLines = lines.size(); }   // 멈추면 탭 세션 끝
         { static int prevSel = -1; if (sel != prevSel) { if (utap >= 0 && prevSel >= 0) utap = -1; if (kLine >= 0 && kLine != sel) kLine = -1; prevSel = sel; } }
         if (!io.WantTextInput && !lyexp::open && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { if (utap >= 0 || kLine >= 0) { utap = -1; kLine = -1; } else close = true; }
         }
         if (lyexp::open && lyexp::fromEditor) LyricsExportPopup();   // 편집기 위에 겹쳐 열기
-        if (close) { open = false; tap = false; utap = -1; kLine = -1; loopLine = false; ImGui::CloseCurrentPopup(); }
+        if (close) { open = false; tap = false; utap = -1; kLine = -1; loopLine = false; tapSnaps.clear(); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     } else if (!wantOpen) open = false;
     wantOpen = false;

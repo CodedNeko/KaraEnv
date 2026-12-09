@@ -5,7 +5,7 @@
 //  * resampleStereo : 고품질 폴리페이즈 sinc 리샘플러
 //  * Recorder : 녹음 (믹스 + 보컬 분리 WAV, 지연 보정)
 //  * Out2Bridge : 두 번째 출력 장치로 보내는 클럭 보정 브리지
-//  * Scorer : 음정 점수
+//  * PitchPoint : 음정 기록 (점수는 beat_score.h)
 #pragma once
 #include "dsp/core.h"
 #include "dsp/pitch.h"
@@ -456,42 +456,8 @@ private:
     float a[2] = {}, b[2] = {};
 };
 
-// ================================================================ 음정 기록 + 점수
+// ================================================================ 음정 기록 (점수는 beat_score.h)
 struct PitchPoint { double t; float inMidi, outMidi, levelDb; };
 
-class Scorer {
-public:
-    void reset() { voiced = 0; accSum = 0; stabSum = 0; total = 0; sm = 0; }
-    // 노래 재생 중 4ms마다 호출
-    //  정확도: 60ms로 평활한 음정이 조성의 음에 얼마나 가까운가 (비브라토·떨림은 평균으로 상쇄)
-    //  안정도: 원래 음정이 평활 음정에서 얼마나 덜 흔들리는가 (자연스러운 비브라토는 거의 감점 없음)
-    //  성량  : 곡 길이 대비 노래한 시간
-    void add(const PitchPoint& p, const Scale& sc, double hopSec) {
-        total += hopSec;
-        if (p.inMidi <= 0 || p.levelDb < -45) { sm = 0; return; }
-        if (sm <= 0 || std::fabs(p.inMidi - sm) > 1.0f) sm = p.inMidi;   // 새 음 시작
-        sm += (float)(1.0 - std::exp(-hopSec / 0.06)) * (p.inMidi - sm);
-        voiced += hopSec;
-        const float cents = std::fabs(sm - (float)sc.nearest(sm)) * 100.0f;
-        accSum += std::max(0.0f, 1.0f - cents / 50.0f) * hopSec;
-        stabSum += std::max(0.0f, 1.0f - std::fabs(p.inMidi - sm) * 100.0f / 40.0f) * hopSec;
-    }
-    float accuracy() const { return voiced > 0.5 ? (float)(accSum / voiced) : 0.0f; }
-    float stability() const { return voiced > 0.5 ? (float)(stabSum / voiced) : 0.0f; }
-    float coverage() const { return total > 1 ? (float)std::min(1.0, voiced / (total * 0.35)) : 0.0f; }
-    int score() const {
-        if (voiced < 2.0) return 0;
-        const float s = 100.0f * (0.6f * accuracy() + 0.25f * stability() + 0.15f * coverage());
-        return (int)std::lround(std::clamp(s, 0.0f, 100.0f));
-    }
-    float scoreF() const {   // 소수점 점수 (노래방 모드 실시간 표시)
-        if (voiced < 2.0) return 0.0f;
-        return std::clamp(100.0f * (0.6f * accuracy() + 0.25f * stability() + 0.15f * coverage()), 0.0f, 100.0f);
-    }
-    double voicedSec() const { return voiced; }
-private:
-    double voiced = 0, accSum = 0, stabSum = 0, total = 0;
-    float sm = 0;
-};
 
 }  // namespace kara

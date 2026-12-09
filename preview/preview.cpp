@@ -11,6 +11,8 @@
 #include "../src/japanese.h"
 #include "../src/jp_mecab.h"
 #include "../src/furi_suggest.h"
+#include "../src/katakana.h"
+#include "../src/i18n.h"
 #include <fstream>
 #include <sstream>
 #include "../src/platform.h"
@@ -45,6 +47,7 @@ void act::setQueueMV(int id, bool on) { std::lock_guard<std::mutex> lk(g.qmx); f
 void act::togglePlay() {}
 void act::stopSong() {}
 void act::nextSong() {}
+void act::prevSong() {}
 void act::seek(double) {}
 void act::setKeyTempo(int, float) {}
 void act::applyDevices() {}
@@ -84,6 +87,7 @@ std::string plat::toU8(const std::filesystem::path& p) { return p.string(); }
 
 extern float gTjBigLift;
 int main(int argc, char** argv) {
+    kara::kata::cmuPath() = "../dic/cmudict.txt";
     const int W = argc > 1 ? atoi(argv[1]) : 1440, H = argc > 2 ? atoi(argv[2]) : 900;
     std::filesystem::create_directories("/tmp/karaprev/presets");
     if (getenv("PREVIEW_LANG")) g.lang = atoi(getenv("PREVIEW_LANG"));   // 화면 언어 미리보기
@@ -132,7 +136,7 @@ int main(int argc, char** argv) {
         g.pitch.push_back({t, v ? m : 0, v ? (float)std::lround(m) : 0, -20});
     }
     g.pitchNow = 2500 * 0.004;
-    kara::Scale sc; for (auto& pp : g.pitch) g.scorer.add(pp, sc, 0.004);
+    for (auto& pp : g.pitch) g.scorer.add(nullptr, pp.t, pp.inMidi, pp.inMidi > 0, 0.004);
     g.scoring = true;
     g.recordings = {{"2026-12-05 21-14-03 밤편지 (믹스)", "", 241, 92000000}, {"2026-12-05 21-14-03 밤편지 (보컬)", "", 241, 92000000}, {"2026-12-04 23-02-11 Dynamite (믹스)", "", 199, 76000000}};
     g.userPresets = {"내 발라드", "방송용", "친구들이랑"}; g.currentPreset = "노래방";
@@ -163,7 +167,7 @@ int main(int argc, char** argv) {
     std::string merr;
     const char* dicDir = getenv("IPADIC_DIR"); if (!dicDir) dicDir = "../dic/ipadic";   // 일본어 사전 폴더 (환경 변수 IPADIC_DIR 로 바꿀 수 있음)
     if (!kara::mecabOpen(dicDir, merr)) printf("MeCab: %s\n", merr.c_str());
-    { std::ifstream kin("dic/kanji_readings.tsv"); std::stringstream kss; kss << kin.rdbuf(); kara::kanjiTableLoadText(kss.str()); }
+    { std::ifstream kin("../dic/kanji_readings.tsv"); std::stringstream kss; kss << kin.rdbuf(); kara::kanjiTableLoadText(kss.str()); }
     auto jpLyrics = [] {
         const std::string lrc = "[01:00.00]私はあなたを好きだって まだ言わない\n[01:06.00]遠い空の向こうで 君の名前を書いていた\n[01:12.00]明日もきっと 会えると信じて\n[01:18.00]この道を 歩いていこう\n";
         auto L = std::make_shared<kara::Lyrics>(kara::parseLRC(lrc, 253));
@@ -172,7 +176,7 @@ int main(int argc, char** argv) {
         return L;
     };
     const char* names[] = {"karaoke", "vocal", "space", "pitch", "record", "presets", "settings", "karaoke_video", "karaoke_empty", "lyrics_overlay", "lyrics_search", "lyrics_countdown",
-                           "jp_tj", "jp_ky", "jp_modern", "jp_tj_overlay", "jp_intro", "jp_video_bg", "settings_lyrics", "tj_card", "tj_play", "tj_play_jp", "tj_novideo_gap", "tj_idle", "tj_final", "lyrics_editor", "lyrics_editor_tj", "jp_nograph", "tj_play_jp_big", "yt_search", "yt_search_busy", "light_karaoke", "light_editor", "light_settings", "light_vocal", "k_sync", "merge_en", "export", "jp_english", "tj_noscore", "big_jp_100", "big_jp_120", "big_jp_135", "big_jp_150", "big_kr_120", "big_kr_135", "big_kr_150", "big_kr_100", "tj_seek_hover", "lift_kr_0", "lift_kr_4", "lift_kr_7", "lift_kr_10", "lift_jp_0", "lift_jp_4", "lift_jp_7", "lift_jp_10", "tj_size_pill", "tj_size_100", "settings_scrolled", "drop_audio", "drop_lyrics", "tj_small_notice", "meta_queue", "meta_popup", "meta_thumbsearch", "settings_video", "tj_videoonly", "ui_125", "settings_screen", "tj_bg1", "tj_bg2", "tj_bg3", "tj_bg_photo", "furi_pick", "tj_bg4", "tj_bg5", "tj_bg6", "tj_bg7", "tj_bar_hidden", "settings_bg_wide", "settings_bg_narrow", "settings_bg_ffneed", "settings_bg_ffok", "tj_bg_vidwait", "jp_en_overlap", "tj_en_overlap", "karaoke_video_on", "karaoke_video_ff", "karaoke_nolyrics", "tj_nolyrics", "jp_en_overlap_modern", "karaoke_mode_off", "karaoke_mode_on", "help", "help_jump", "help_search", "help_125", "guide_before", "guide_after", "guide_midsong", "tj_guide_before", "guide_done", "tj_gap_big", "tj_gap_100", "tj_gap_score", "tj_gap_jp", "tj_fade_a", "tj_fade_b", "tj_fade_c", "intro_fade_a", "intro_fade_b", "pitch_overflow", "tj_quick", "normal_quick", "pron_enter", "queue_mv", "tj_mv", "update_settings", "update_popup", "update_downloading", "light_guide_before", "light_guide_after", "zh_hans_lyrics", "zh_hant_lyrics", "zh_hant_tj"};
+                           "jp_tj", "jp_ky", "jp_modern", "jp_tj_overlay", "jp_intro", "jp_video_bg", "settings_lyrics", "tj_card", "tj_play", "tj_play_jp", "tj_novideo_gap", "tj_idle", "tj_final", "lyrics_editor", "lyrics_editor_tj", "jp_nograph", "tj_play_jp_big", "yt_search", "yt_search_busy", "light_karaoke", "light_editor", "light_settings", "light_vocal", "k_sync", "merge_en", "export", "jp_english", "tj_noscore", "big_jp_100", "big_jp_120", "big_jp_135", "big_jp_150", "big_kr_120", "big_kr_135", "big_kr_150", "big_kr_100", "tj_seek_hover", "lift_kr_0", "lift_kr_4", "lift_kr_7", "lift_kr_10", "lift_jp_0", "lift_jp_4", "lift_jp_7", "lift_jp_10", "tj_size_pill", "tj_size_100", "settings_scrolled", "drop_audio", "drop_lyrics", "tj_small_notice", "meta_queue", "meta_popup", "meta_thumbsearch", "settings_video", "tj_videoonly", "ui_125", "settings_screen", "tj_bg1", "tj_bg2", "tj_bg3", "tj_bg_photo", "furi_pick", "tj_bg4", "tj_bg5", "tj_bg6", "tj_bg7", "tj_bar_hidden", "settings_bg_wide", "settings_bg_narrow", "settings_bg_ffneed", "settings_bg_ffok", "tj_bg_vidwait", "jp_en_overlap", "tj_en_overlap", "karaoke_video_on", "karaoke_video_ff", "karaoke_nolyrics", "tj_nolyrics", "jp_en_overlap_modern", "karaoke_mode_off", "karaoke_mode_on", "help", "help_jump", "help_search", "help_125", "guide_before", "guide_after", "guide_midsong", "tj_guide_before", "guide_done", "tj_gap_big", "tj_gap_100", "tj_gap_score", "tj_gap_jp", "tj_fade_a", "tj_fade_b", "tj_fade_c", "intro_fade_a", "intro_fade_b", "pitch_overflow", "tj_quick", "normal_quick", "pron_enter", "queue_mv", "tj_mv", "update_settings", "update_popup", "update_downloading", "light_guide_before", "light_guide_after", "zh_hans_lyrics", "zh_hant_lyrics", "zh_hant_tj", "js_card", "js_play_kr", "js_play_jp", "js_play_en", "js_final", "js_settings", "js_idle", "js_editor_split", "js_noscore_kr", "ko_js_tj", "ko_js_normal", "ko_js_settings", "bg_neon", "bg_fireworks", "bg_rain", "bg_waves", "settings_bg12", "ko_js_card", "sidebar_small", "sidebar_tiny"};
     GLuint thumb; glGenTextures(1, &thumb); glBindTexture(GL_TEXTURE_2D, thumb);
     { const int TW = 256; std::vector<unsigned char> img(TW * TW * 4);
       for (int y = 0; y < TW; ++y) for (int x = 0; x < TW; ++x) { unsigned char* p = &img[(y * TW + x) * 4];
@@ -186,7 +190,7 @@ int main(int argc, char** argv) {
         L->trackName = "밤의 정류장"; L->artistName = "샘플 가수";
         return L;
     };
-    const int endPage = argc > 4 ? atoi(argv[4]) : 126;
+    const int endPage = argc > 4 ? atoi(argv[4]) : 146;
     for (int page = argc > 3 ? atoi(argv[3]) : 0; page < endPage; ++page) {
         if (page >= 12) {
             g.lyrics.showSearch = false; g.lyrics.data = jpLyrics(); g.lyrics.offset = 0; g.lyrics.approx = false;
@@ -198,7 +202,7 @@ int main(int argc, char** argv) {
             if (page == 17 || page == 18) { g.song.posSec = 63.0; }
         }
         if (page == 7) { }
-        if (page == 8) { auto keep = g.song; g.song = App::Song(); g.pitch.clear(); g.scoring = false; g.finalScore = 91; g.finalAcc = 0.93f; g.finalStab = 0.88f; g.finalCov = 0.8f; g.lyrics.data.reset(); g.lyrics.status = "곡을 재생하면 가사를 찾습니다"; (void)keep; }
+        if (page == 8) { auto keep = g.song; g.song = App::Song(); g.pitch.clear(); g.scoring = false; g.finalScore = 91; g.finalTiming = 0.93f; g.finalPitch = 0.88f; g.finalLines = 0.8f; g.lyrics.data.reset(); g.lyrics.status = "곡을 재생하면 가사를 찾습니다"; (void)keep; }
         if (page == 9) {
             g.song.loaded = true; g.song.playing = true; g.song.title = "아이유 - 밤편지 (Official MV)"; g.song.lenSec = 253; g.song.posSec = 66.8;
             const std::string lrc = "[00:58.00]창밖에 내리는 작은 빛들이\n[01:04.50]오늘도 조용히 길을 비추네\n[01:11.00]천천히 걸어가 너에게로\n";
@@ -232,7 +236,7 @@ int main(int argc, char** argv) {
                 const float tgt = page == 21 ? melD[k] : melC[k];
                 const float m = tgt + 0.18f * std::sin((float)t * 33) * (float)std::min(1.0, std::fmod(t, 0.55) * 3);
                 g.pitch.push_back({base + t, v ? m : 0, v ? m : 0, -20});
-                g.scorer.add(g.pitch.back(), g.songScale, 0.004);
+                g.scorer.add(g.lyrics.data.get(), g.song.posSec - g.lyrics.offset - 10.0 + t, g.pitch.back().inMidi, g.pitch.back().inMidi > 0, 0.004);
             }
             g.pitchNow = base + 10.0;
             ve.meters.lastMidi.store(page == 21 ? 69.1f : 67.1f);
@@ -417,11 +421,68 @@ int main(int argc, char** argv) {
             }
             if (page == 102) { Gd.doneUntil = 1e9; Gd.doneMsg = "싱크를 맞췄어요 (+1.2초) · 조금 어긋나면 [ ] 키로 0.1초씩 고칠 수 있어요"; g.song.posSec = 22.0; }
         }
+        if (page >= 126) {   // 일본어 화면 + JS 스타일
+            g.lang = LANG_JA; i18nSetLang(g.lang); g.lyrics.style = 3; g.lyrics.customColors = false; g.lyrics.rubyOn = true; g.lyrics.furiOn = true;
+            guiCloseLyricsEditor(); guiSetPage(0); g.theme = 0; g.toast.clear(); g.lyrics.guide = App::LyricsUI::SyncGuide(); g.drop = App::DropUI();
+            g.yts = App::YtSearchUI(); g.songMV = false; g.kVideo = false; g.lyrics.introOn = false; g.lyrics.offset = 0; g.lyrics.scale = 1.0f; g.lyrics.busy = false;
+            g.tj.on = page != 131 && page != 133; g.tj.bg = 2; g.tj.liveScore = page >= 127 && page <= 130; g.tj.bigLyrics = 1.0f; g.tj.lyricsOn = true;
+            g.finalScore = -1; g.scoring = true; g.recording = false;
+            g.song = App::Song(); g.song.loaded = true; g.song.playing = true; g.song.lenSec = 200; g.song.analyzed = true; g.song.bpm = 92; g.song.keyRoot = 0;
+            g.song.keyMinor = true; g.song.mrKey = -1; g.song.tempo = 1.0f; g.song.queueId = 30 + page; g.song.thumbTex = thumb; g.song.thumbW = g.song.thumbH = 256;
+            g.song.title = "샘플 가수 - 밤의 정류장"; g.lyrics.data = krLyrics(); g.song.posSec = 26.0;
+            g.songScale.root = 0; g.songScale.type = kara::SCALE_MINOR;
+            if (page == 126) g.song.posSec = 4.0;
+            if (page == 128) { g.lyrics.data = jpLyrics(); g.song.posSec = 63.0; g.song.title = "Sample Artist - 空の向こう"; g.song.lenSec = 253; }
+            if (page == 129) {
+                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:12.00]Turn up the music tonight\n[00:18.00]Summer love is all I need\n[00:24.00]Sweet dreams under the city lights\n[00:30.00]Hold on, I'm feeling beautiful\n", 200));
+                L->trackName = "City Lights"; L->artistName = "Sample Band"; g.lyrics.data = L; g.song.title = "Sample Band - City Lights"; g.song.posSec = 26.0; g.tj.liveScore = false;
+            }
+            if (page == 130) g.song.posSec = 199;
+            if (page == 132) { g.song = App::Song(); g.lyrics.data.reset(); std::lock_guard<std::mutex> lk(g.qmx); g.queue.clear(); }
+            if (page == 133) {
+                g.tj.on = false;
+                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:12.00]「漢字」の意味を 『教えて』\n[00:18.00]明日も (きっと) 会える\n", 200));
+                kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
+                g.lyrics.data = L; g.song.posSec = 13.0;
+                guiOpenLyricsEditor();
+                guiEditorTestSplit(false); guiEditorTestK(0, 0);
+                guiEditorTestSplit(true); guiEditorTestK(0, 0);
+            }
+            if (page == 134) { g.tj.liveScore = false; g.tj.bigLyrics = 1.5f; g.song.posSec = 19.5; }
+            if (page == 131) guiSetPage(6);
+            // 음정 기록: 샤쿠리 · 비브라토 · 고부시가 섞인 멜로디
+            g.pitch.clear(); g.scorer.reset();
+            const float mel[] = {63, 65, 67, 67, 68, 67, 65, 63, 62, 63, 65, 67};
+            const double base = page * 100.0;
+            for (int i = 0; i < 2500; ++i) {
+                const double t = i * 0.004; const int k = (int)(t / 1.0) % 12; const double u = std::fmod(t, 1.0); const bool v = u < 0.9;
+                float m = mel[k] + (k == 6 ? 0.45f : 0.0f);
+                if (k % 3 == 0 && u < 0.15) m -= 1.3f * (float)(1.0 - u / 0.15);
+                if (k % 3 == 1 && u > 0.25) m += 0.45f * (float)std::sin(2 * M_PI * 6.0 * u);
+                if (k % 3 == 2 && u > 0.35 && u < 0.45) m -= 0.7f * (float)std::sin(M_PI * (u - 0.35) / 0.1);
+                m += 0.03f * (float)std::sin(t * 91.0);
+                g.pitch.push_back({base + t, v ? m : 0, v ? m : 0, -20});
+                g.scorer.add(g.lyrics.data.get(), g.song.posSec - g.lyrics.offset - 10.0 + t, g.pitch.back().inMidi, g.pitch.back().inMidi > 0, 0.004);
+            }
+            g.pitchNow = base + 10.0;
+            ve.meters.lastMidi.store(67.1f);
+        }
+        if (page >= 135) {   // 한국어 화면 + JS 스타일 (가사 모양만)
+            g.lang = LANG_KO; i18nSetLang(g.lang); g.tj.on = page == 135; g.tj.liveScore = true; g.tj.bigLyrics = 1.0f;
+            g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.song.title = "샘플 가수 - 밤의 정류장"; guiCloseLyricsEditor(); guiSetPage(page == 137 ? 6 : 0);
+        }
+        if (page >= 138) {   // 새 배경 4가지 (한국어 화면, TJ 스타일)
+            g.lyrics.style = page == 143 ? 3 : 0; g.tj.on = page != 142; g.tj.liveScore = false; g.tj.bigLyrics = 1.5f;
+            g.tj.bg = page <= 141 ? 11 + (page - 138) : 2; g.song.posSec = page == 143 ? 4.0 : 26.0; guiSetPage(page == 142 ? 6 : 0);
+            gTime += 3.7 * (page - 137);
+        }
+        if (page >= 144) { g.tj.on = false; g.lyrics.style = 0; g.uiScale = page == 144 ? 1.5f : 2.0f; guiSetup(gf, g.uiScale); guiSetPage(6); }   // 높은 배율 + 작은 창: 사이드바
         if (page == 34) guiSetPage(1);
         for (int f = 0; f < 14; ++f) {  // 레이아웃 안정화를 위해 몇 프레임
-            gTime += page == 24 ? 0.2 : (page == 79 && f == 2 ? 12.0 : (page == 79 && f > 2 ? 0.2 : 0.016));
+            gTime += (page == 24 || page == 130) ? 0.2 : (page == 79 && f == 2 ? 12.0 : (page == 79 && f > 2 ? 0.2 : 0.016));
 
-            if (page == 24 && f == 1) g.finalScore = 93, g.finalAcc = 0.94f, g.finalStab = 0.9f, g.finalCov = 0.86f;
+            if (page == 24 && f == 1) g.finalScore = 93, g.finalScoreF = 93.2f, g.finalTiming = 0.94f, g.finalPitch = 0.9f, g.finalLines = 0.86f;
+            if (page == 130 && f == 1) g.finalScore = 90, g.finalScoreF = 90.4f, g.finalTiming = 0.91f, g.finalPitch = 0.9f, g.finalLines = 0.86f;
             if (page == 20) io.AddMousePosEvent(600.0f + f * 3, 500.0f);
             if (page == 48) io.AddMousePosEvent(700.0f, (float)H - 62.0f);
             if (page == 59 || page == 66) { io.AddMousePosEvent(800.0f, 500.0f); io.AddMouseWheelEvent(0, -8.0f); }
@@ -448,6 +509,7 @@ int main(int argc, char** argv) {
             else if (page >= 85) io.AddMousePosEvent(700.0f + f, page == 90 ? (float)H - 40.0f : 300.0f);
             else if (page >= 49) io.AddMousePosEvent(700.0f + (page == 57 ? f : 0), 300.0f);
             if (page == 63) io.AddMousePosEvent(1250.0f, 365.0f);
+            if (page == 131 || page == 137 || page == 142) { io.AddMousePosEvent(900.0f, 500.0f); if (f == 3) io.AddMouseWheelEvent(0, page == 137 ? -17.0f : page == 142 ? -1.2f : -22.0f); }
             if (page == 74 && f == 6) guiEditorTestFuriPick(1);
             glfwPollEvents();
             ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame();

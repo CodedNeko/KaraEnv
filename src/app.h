@@ -3,6 +3,7 @@
 #pragma once
 #include "karaoke.h"
 #include "lyrics.h"
+#include "beat_score.h"
 #include "params.h"
 #include "voice_engine.h"
 
@@ -102,7 +103,8 @@ struct App {
     // 음정 그래프/점수
     std::deque<kara::PitchPoint> pitch;   // 최근 10초
     double pitchNow = 0;                  // 그래프 오른쪽 끝 시간
-    kara::Scorer scorer;
+    kara::BeatScorer scorer;              // 노래방식 박자 채점 (beat_score.h)
+    int scoreMode = 1;                    // 채점 모드: 0 상냥함, 1 보통, 2 엄격함
     bool pitchGraphOn = true;
     bool kVideo = false;           // 기본 모드 가사 화면에 유튜브 영상 (Y 키)
     bool kLyrics = true;           // 기본 모드에서 싱크 가사 보이기 (L 키)
@@ -113,7 +115,7 @@ struct App {
     int theme = 0;                        // 화면 테마: 0 나이트, 1 라이트, 2 시스템 설정 따름             // 기본 화면 노래방 무대의 음정 그래프 표시
     kara::Scale songScale;                // 점수 기준 스케일
     bool scoring = false;
-    int finalScore = -1; float finalAcc = 0, finalStab = 0, finalCov = 0;
+    int finalScore = -1; float finalScoreF = 0, finalTiming = 0, finalPitch = 0, finalLines = 0;   // 끝난 곡: 점수, 박자, 음정(반음 정확도), 부른 줄 비율
 
     // 가사
     struct LyricsUI {
@@ -125,7 +127,7 @@ struct App {
         std::vector<LyricsHit> hits;
         std::string searchMsg;
         // 표시 설정
-        int style = 0;                       // 0 TJ 스타일, 1 KY 스타일, 2 모던
+        int style = 0;                       // 0 TJ 스타일, 1 KY 스타일, 2 모던, 3 JS (노래방 모드의 JS 화면은 일본어 화면일 때만)
         bool rubyOn = true, furiOn = true, introOn = true, customColors = false;
         bool autoOnline = true;   // 곡을 틀 때 온라인(LRCLIB·유튜브 자막)에서 가사를 자동으로 찾기
         float scale = 1.0f;
@@ -219,6 +221,7 @@ void setQueueMV(int id, bool on);   // 예약 곡 '뮤직 비디오' 체크
 void togglePlay();
 void stopSong();
 void nextSong();
+void prevSong();   // 이전 곡 (3초 넘게 재생했으면 지금 곡 처음부터)
 void seek(double origSec);
 void setKeyTempo(int semis, float tempo);
 // 장치

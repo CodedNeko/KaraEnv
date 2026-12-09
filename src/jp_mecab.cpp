@@ -51,6 +51,7 @@ bool mecabAnalyze(const std::string& text, std::vector<JpToken>& out) {
         if (f.size() > 1) t.pos2 = f[1];
         if (f.size() > 6 && f[6] != "*") t.base = f[6];
         if (f.size() > 7 && f[7] != "*") t.reading = f[7];
+        if (f.size() > 8 && f[8] != "*") t.pron = f[8];
         out.push_back(std::move(t));
     }
     return true;

@@ -135,7 +135,8 @@ DeviceChoice loadSettings() {
     g.karaoke = false;
     g.autoNext = kv.count("autoNext") ? kv["autoNext"] == "1" : true;
     g.autoRecord = kv["autoRecord"] == "1";
-    if (kv.count("lyricsStyle")) g.lyrics.style = std::clamp(std::atoi(kv["lyricsStyle"].c_str()), 0, 2);
+    if (kv.count("scoreMode")) g.scoreMode = std::clamp(std::atoi(kv["scoreMode"].c_str()), 0, 2);
+    if (kv.count("lyricsStyle")) g.lyrics.style = std::clamp(std::atoi(kv["lyricsStyle"].c_str()), 0, 3);
     if (kv.count("lyricsRuby")) g.lyrics.rubyOn = kv["lyricsRuby"] == "1";
     if (kv.count("lyricsFuri")) g.lyrics.furiOn = kv["lyricsFuri"] == "1";
     if (kv.count("pitchGraph")) g.pitchGraphOn = kv["pitchGraph"] == "1";
@@ -143,7 +144,7 @@ DeviceChoice loadSettings() {
     if (kv.count("tjLyrics")) g.tj.lyricsOn = kv["tjLyrics"] == "1";
     if (kv.count("kVideo")) g.kVideo = kv["kVideo"] == "1";
     if (kv.count("kLyrics")) g.kLyrics = kv["kLyrics"] == "1";
-    if (kv.count("tjBg2")) g.tj.bg = std::clamp(std::atoi(kv["tjBg2"].c_str()), 0, 10);
+    if (kv.count("tjBg2")) g.tj.bg = std::clamp(std::atoi(kv["tjBg2"].c_str()), 0, 14);
     else if (kv.count("tjBg")) { const int o = std::atoi(kv["tjBg"].c_str()); g.tj.bg = o == 4 ? 8 : (o >= 0 && o <= 3 ? o : 0); }   // 2.25: 4 사진, 5·6 동영상(없앰)
     if (kv.count("tjBgImage")) g.tj.bgImage = kv["tjBgImage"];
     if (kv.count("tjBgVideo")) g.tj.bgVideo = kv["tjBgVideo"];
@@ -187,6 +188,7 @@ void saveSettings() {
     s += std::string("exclusive=") + (g.wantExclusive ? "1" : "0") + "\n";
     s += std::string("autoNext=") + (g.autoNext ? "1" : "0") + "\n";
     s += std::string("autoRecord=") + (g.autoRecord ? "1" : "0") + "\n";
+    s += "scoreMode=" + std::to_string(g.scoreMode) + "\n";
     s += "lyricsStyle=" + std::to_string(g.lyrics.style) + "\nlyricsRuby=" + (g.lyrics.rubyOn ? "1" : "0") + "\nlyricsFuri=" + (g.lyrics.furiOn ? "1" : "0") + "\npitchGraph=" + (g.pitchGraphOn ? "1" : "0") + "\ntjLiveScore=" + (g.tj.liveScore ? "1" : "0") + "\ntjLyrics=" + (g.tj.lyricsOn ? "1" : "0") + "\nkVideo=" + (g.kVideo ? "1" : "0") + "\nkLyrics=" + (g.kLyrics ? "1" : "0") + "\ntjLyricsBig=" + std::to_string(g.tj.bigLyrics) + "\ntjBg2=" + std::to_string(g.tj.bg) + "\ntjBgImage=" + g.tj.bgImage + "\ntjBgVideo=" + g.tj.bgVideo + "\ntjBgDim=" + std::to_string(g.tj.bgDim) + "\nuiScale=" + std::to_string(g.uiScale) + "\ntheme=" + std::to_string(g.theme) + "\nlang=" + langCode(g.lang) + "\nlyricsIntro=" + (g.lyrics.introOn ? "1" : "0") + "\nlyricsAutoOnline=" + (g.lyrics.autoOnline ? "1" : "0") + "\nupdateCheck=" + (g.upd.autoCheck ? "1" : "0") + "\nupdateSkip=" + g.upd.skipped +
          "\nlyricsScale=" + std::to_string(g.lyrics.scale) + "\nlyricsCustom=" + (g.lyrics.customColors ? "1" : "0") + "\n";
     { char b[80]; snprintf(b, sizeof b, "lyricsColors=%08x,%08x,%08x,%08x\n", g.lyrics.colors[0], g.lyrics.colors[1], g.lyrics.colors[2], g.lyrics.colors[3]); s += b; }

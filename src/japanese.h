@@ -4,6 +4,7 @@
 //    어절(문절) 단위로 묶어 '와타시와 아나타오 스키닷테' 처럼 한 줄 독음을 만든다
 //  * 분석기를 쓸 수 없으면 가나 부분만 독음
 #pragma once
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <functional>
@@ -81,6 +82,7 @@ inline std::string kanaToHangul(const std::string& kana) {
 // 형태소 하나 (MeCab: 표층형·읽기·품사, WinRT: 표층형·읽기·문절 시작)
 struct JpToken {
     std::string surface, reading, pos1, pos2, base;
+    std::string pron;   // 발음 (IPADIC 9번째 칸: 実は → ジツワ). 없으면 비움
     int phrase = -1;   // 1 문절 시작 / 0 앞 문절에 붙음 / -1 품사로 판단
 };
 // 분석기: text → 형태소들 (실패 시 false)
@@ -120,7 +122,13 @@ inline std::string tokenReading(const JpToken& t, bool particle) {
         if (t.surface == "は" || t.surface == "ハ") return "わ";
         if (t.surface == "へ" || t.surface == "ヘ") return "え";
     }
-    if (!t.reading.empty() && t.reading != "*") return t.reading;
+    if (!t.reading.empty() && t.reading != "*") {
+        // 実は · こんにちは · では · または 처럼 조사 は 가 붙어 굳은 한 낱말: 사전 읽기는 ~ハ, 발음은 ~ワ → 발음대로 '와'
+        auto endsWith = [](const std::string& a, const char* b) { const size_t n = strlen(b); return a.size() >= n && a.compare(a.size() - n, n, b) == 0; };
+        if (endsWith(t.surface, "は") && endsWith(t.reading, "ハ") && endsWith(t.pron, "ワ"))
+            return t.reading.substr(0, t.reading.size() - strlen("ハ")) + "ワ";
+        return t.reading;
+    }
     // 읽기가 없는 단어(사전 밖): 가나·장음만 있으면 그대로, 한자가 섞였으면 가나 부분만
     std::string r; size_t i = 0;
     while (i < t.surface.size()) { const size_t st = i; const uint32_t c = u8next(t.surface, i); if (isKana(c)) r += t.surface.substr(st, i - st); }

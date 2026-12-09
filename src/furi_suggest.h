@@ -46,6 +46,59 @@ inline bool kanjiTableLoadText(const std::string& text) {
 }
 inline const KanjiInfo* kanjiInfo(uint32_t cp) { auto& t = kanjiTable(); auto it = t.find(cp); return it == t.end() ? nullptr : &it->second; }
 
+// 여러 한자에 걸친 읽기를 한자마다 나눔 (学校/がっこう → がっ·こう, 明日/あした 처럼 못 나누면 false)
+//  음독·훈독 + 연탁(か→が)·촉음(く·つ·ち·き→っ), 々 는 앞 한자 읽기
+inline bool splitRunReading(const std::vector<uint32_t>& kanji, const std::string& hira, std::vector<std::string>& out) {
+    if (kanji.size() < 2 || hira.empty()) return false;
+    auto voiced = [](const std::string& k) -> std::vector<std::string> {
+        std::vector<std::string> v;
+        if (k.empty()) return v;
+        size_t i = 0; const uint32_t c = u8next(k, i);
+        const std::string rest = k.substr(i);
+        auto enc = [](uint32_t cp) { std::string r; r += (char)(0xE0 | (cp >> 12)); r += (char)(0x80 | ((cp >> 6) & 0x3F)); r += (char)(0x80 | (cp & 0x3F)); return r; };
+        const bool ks = (c >= 0x304B && c <= 0x3062 && (c - 0x304B) % 2 == 0);          // か〜ぢ 행 (홀짝으로 탁음)
+        const bool t2 = (c == 0x3064 || c == 0x3066 || c == 0x3068);                       // つ て と
+        const bool h = (c >= 0x306F && c <= 0x307B && (c - 0x306F) % 3 == 0);              // は ひ ふ へ ほ
+        if (ks || t2) v.push_back(enc(c + 1) + rest);
+        if (h) { v.push_back(enc(c + 1) + rest); v.push_back(enc(c + 2) + rest); }
+        return v;
+    };
+    std::vector<std::vector<std::string>> cand(kanji.size());
+    for (size_t k = 0; k < kanji.size(); ++k) {
+        const KanjiInfo* ki = kanjiInfo(kanji[k] == 0x3005 && k > 0 ? kanji[k - 1] : kanji[k]);
+        if (!ki) return false;
+        std::vector<std::string> base;
+        for (auto& r : ki->on) base.push_back(toHiragana(r));
+        for (auto& r : ki->kun) base.push_back(toHiragana(r.first));
+        for (const std::string& b : base) {
+            if (b.empty()) continue;
+            auto& c = cand[k];
+            auto add = [&](const std::string& x) { for (auto& y : c) if (y == x) return; c.push_back(x); };
+            add(b);
+            if (k > 0) for (auto& v : voiced(b)) add(v);
+            // 촉음: 끝 く·つ·ち·き → っ (学校 がっこう)
+            if (b.size() >= 6) {
+                const std::string last = b.substr(b.size() - 3);
+                if (last == "く" || last == "つ" || last == "ち" || last == "き") { add(b.substr(0, b.size() - 3) + "っ"); if (k > 0) for (auto& v : voiced(b.substr(0, b.size() - 3) + "っ")) add(v); }
+            }
+        }
+    }
+    std::vector<std::string> cur;
+    std::function<bool(size_t, size_t)> dfs = [&](size_t k, size_t pos) -> bool {
+        if (k == kanji.size()) return pos == hira.size();
+        for (const std::string& r : cand[k]) {
+            if (hira.compare(pos, r.size(), r) != 0) continue;
+            cur.push_back(r);
+            if (dfs(k + 1, pos + r.size())) return true;
+            cur.pop_back();
+        }
+        return false;
+    };
+    if (!dfs(0, 0)) return false;
+    out = cur;
+    return true;
+}
+
 struct FuriCand {
     std::string kana;    // 후리가나 (히라가나)
     std::string note;    // 어디서 왔나: 지금 문맥 · 사전 낱말 · 음독 · 훈독
