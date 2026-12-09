@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../version.h"
+#include "../i18n.h"
 #include <windows.h>
 #include <commdlg.h>
 #include <winhttp.h>
@@ -69,7 +70,7 @@ static std::string songKey(const LyricsSongInfo& s) {
     if (!s.ytId.empty()) return "yt_" + s.ytId;
     uint64_t h = 1469598103934665603ull;
     for (unsigned char c : s.filePath.empty() ? s.title : s.filePath) { h ^= c; h *= 1099511628211ull; }
-    char b[32]; snprintf(b, sizeof b, "f_%016llx", (unsigned long long)h); return b;
+    char b[256]; snprintf(b, sizeof b, "f_%016llx", (unsigned long long)h); return b;
 }
 static std::string readFile(const fs::path& p) {
     std::ifstream f(p, std::ios::binary); std::stringstream ss; ss << f.rdbuf(); return ss.str();
@@ -146,10 +147,10 @@ static void prepareRuby(Lyrics& L) {
     applyRubyOverrides(L);   // 가사 편집에서 고친 독음
 }
 static std::string statusFor(const Lyrics& L, const CacheMeta& m) {
-    std::string s = m.source.empty() ? L.source : m.source;
-    if (L.japanese) s += L.rubyFromAnalyzer ? " · 한글 독음" : " · 독음(가나만 — 일본어 사전을 불러오지 못함, KaraEnv.log 참고)";
-    if (!L.synced && !L.plain.empty()) s += " · 싱크 없음";
-    if (m.approx) s += " · 곡 길이가 달라 싱크 조정 필요";
+    std::string s = T((m.source.empty() ? L.source : m.source).c_str());   // 출처 이름은 한국어로 저장, 보일 때 번역
+    if (L.japanese) s += L.rubyFromAnalyzer ? T(" · 한글 독음") : T(" · 독음(가나만 — 일본어 사전을 불러오지 못함, KaraEnv.log 참고)");
+    if (!L.synced && !L.plain.empty()) s += T(" · 싱크 없음");
+    if (m.approx) s += T(" · 곡 길이가 달라 싱크 조정 필요");
     return s;
 }
 
@@ -163,7 +164,7 @@ static void worker(int gen, LyricsSongInfo info, std::string key, std::shared_pt
 
     // 1) 캐시
     if (loadCache(key, blob, meta)) {
-        if (blob.type == "none") { post(nullptr, blob, meta, "가사를 찾지 못했어요 · 가사 검색으로 직접 고를 수 있어요"); CoUninitialize(); return; }
+        if (blob.type == "none") { post(nullptr, blob, meta, T("가사를 찾지 못했어요 · 가사 검색으로 직접 고를 수 있어요")); CoUninitialize(); return; }
         L = std::make_shared<Lyrics>(lyricsFromBlob(blob, info.lenSec));
         prepareRuby(*L);
         post(L, blob, meta, statusFor(*L, meta)); CoUninitialize(); return;
@@ -182,7 +183,7 @@ static void worker(int gen, LyricsSongInfo info, std::string key, std::shared_pt
     const bool online = g.lyrics.autoOnline;
     std::shared_ptr<Lyrics> plainFallback; LyricsBlob plainBlob;
     if (online && (!L || !L->synced)) {
-        status("LRCLIB에서 가사 찾는 중…");
+        status(T("LRCLIB에서 가사 찾는 중…"));
         Json pool; pool.type = Json::Arr;
         int chosen = -1; bool approx = false;
         std::vector<std::string> done;
@@ -220,7 +221,7 @@ static void worker(int gen, LyricsSongInfo info, std::string key, std::shared_pt
     }
     // 4) 유튜브 자막
     if (online && (!L || !L->synced) && info.isUrl && !info.ytId.empty() && !cancel->load()) {
-        status("유튜브 자막 확인 중…");
+        status(T("유튜브 자막 확인 중…"));
         std::vector<std::wstring> files; bool isAuto = false;
         if (ytSubtitles(currentTools(), info.ytId, cacheDirW(), files, isAuto, cancel.get())) {
             for (auto& f : files) {
@@ -241,13 +242,13 @@ static void worker(int gen, LyricsSongInfo info, std::string key, std::shared_pt
     if (!L || L->empty()) {
         blob = {"none", ""}; meta = CacheMeta(); meta.type = "none";
         if (online) saveCache(key, blob, meta);   // 자동 찾기를 껐을 때는 '없음'을 기억하지 않음 (다시 켜면 찾도록)
-        post(nullptr, blob, meta, online ? "가사를 찾지 못했어요 · 가사 검색으로 직접 고를 수 있어요" : "온라인 가사 자동 찾기를 꺼 두었어요 · 가사 검색이나 가져오기를 쓰세요");
+        post(nullptr, blob, meta, online ? T("가사를 찾지 못했어요 · 가사 검색으로 직접 고를 수 있어요") : T("온라인 가사 자동 찾기를 꺼 두었어요 · 가사 검색이나 가져오기를 쓰세요"));
         CoUninitialize(); return;
     }
     meta.confirmed = 0;   // 처음 찾은 가사: 첫 소절에서 싱크를 확인하도록 안내
     // 6) 자동 싱크 (원곡처럼 목소리가 있는 음원일 때만 적용됨)
     if (L->synced && info.audio) {
-        status("가사 싱크 맞추는 중…");
+        status(T("가사 싱크 맞추는 중…"));
         AlignResult a = autoAlignLyrics(info.audio->pcm.data(), info.audio->frames, info.audio->sr, *L);
         if (a.ok) meta.offset = a.offset;
     }
@@ -265,7 +266,7 @@ void lyricsBegin(const LyricsSongInfo& info) {
     gInfo = info; gKey = songKey(info);
     gBlob = LyricsBlob(); gMeta = CacheMeta();
     g.lyrics.data.reset(); g.lyrics.busy = true; g.lyrics.offset = 0; g.lyrics.approx = false; g.lyrics.guide = App::LyricsUI::SyncGuide();
-    g.lyrics.status = "가사 찾는 중…";
+    g.lyrics.status = T("가사 찾는 중…");
     g.lyrics.hits.clear(); g.lyrics.searchMsg.clear();
     std::thread(worker, gGen, info, gKey, gCancel).detach();
 }
@@ -285,14 +286,14 @@ void act::lyricsRefind(const std::string& track, const std::string& artist, cons
 void act::lyricsSearch(const std::string& q0) {
     const std::string q = trim(q0);
     if (q.empty()) return;
-    g.lyrics.searching = true; g.lyrics.searchMsg = "검색 중…"; g.lyrics.hits.clear();
+    g.lyrics.searching = true; g.lyrics.searchMsg = T("검색 중…"); g.lyrics.hits.clear();
     std::thread([q] {
         Json arr; int st = 0;
         const bool ok = lrclibSearch(q, arr, st);
         auto res = std::make_shared<Json>(std::move(arr));
         postUi([ok, st, res] {
             g.lyrics.searching = false;
-            if (!ok) { g.lyrics.searchMsg = st == 429 ? "요청이 많아 잠시 후 다시 시도해 주세요" : "검색하지 못했어요 (인터넷 연결 확인)"; return; }
+            if (!ok) { g.lyrics.searchMsg = st == 429 ? T("요청이 많아 잠시 후 다시 시도해 주세요") : T("검색하지 못했어요 (인터넷 연결 확인)"); return; }
             gSearchJson = res;
             g.lyrics.hits.clear();
             for (auto& r : res->a) {
@@ -301,7 +302,7 @@ void act::lyricsSearch(const std::string& q0) {
                 if (r["instrumental"].truthy()) continue;
                 g.lyrics.hits.push_back(h);
             }
-            g.lyrics.searchMsg = g.lyrics.hits.empty() ? "결과가 없어요. 가수와 제목을 바꿔 검색해 보세요" : "";
+            g.lyrics.searchMsg = g.lyrics.hits.empty() ? T("결과가 없어요. 가수와 제목을 바꿔 검색해 보세요") : "";
         });
     }).detach();
 }
@@ -323,7 +324,7 @@ void act::lyricsPick(int idx) {
     applyResult(gGen, L, b, m, statusFor(*L, m));
     persistMeta();
     g.lyrics.showSearch = false;
-    g.notify("가사를 적용했어요");
+    g.notify(T("가사를 적용했어요"));
     if (L->synced) act::lyricsAutoAlign();
 }
 void act::lyricsSetOffset(double v) { g.lyrics.offset = std::clamp(v, -120.0, 120.0); persistMeta(); }
@@ -346,23 +347,23 @@ void act::lyricsTap() {
             const double d = std::fabs(l.t - t);
             if (d < bd) { bd = d; best = i; }
         }
-        if (best < 0) { g.notify("가까운 가사 줄이 없어요"); return; }
+        if (best < 0) { g.notify(T("가까운 가사 줄이 없어요")); return; }
     }
     act::lyricsSetOffset(g.song.posSec - L->lines[best].t);
-    char b[64]; snprintf(b, sizeof b, best == first ? "첫 소절에 맞춤 · 싱크 %+.1f초" : "싱크 %+.1f초로 맞춤", g.lyrics.offset);
+    char b[256]; snprintf(b, sizeof b, best == first ? T("첫 소절에 맞춤 · 싱크 %+.1f초") : T("싱크 %+.1f초로 맞춤"), g.lyrics.offset);
     if (g.lyrics.guide.active) {   // 첫 소절 안내 중이면 맞춘 것으로 끝냄
         gMeta.confirmed = 1; persistMeta();
         auto& G = g.lyrics.guide;
         G.active = false; G.doneUntil = act::now() + 3.5;
-        char d[64]; snprintf(d, sizeof d, "%+.1f초", g.lyrics.offset);
-        G.doneMsg = std::string("첫 소절에 싱크를 맞췄어요 (") + d + ") · 조금 어긋나면 [ ] 키로 0.1초씩 고칠 수 있어요";
+        char d[256]; snprintf(d, sizeof d, T("%+.1f초"), g.lyrics.offset);
+        G.doneMsg = trf("첫 소절에 싱크를 맞췄어요 (%s) · 조금 어긋나면 [ ] 키로 0.1초씩 고칠 수 있어요", d);
     } else g.notify(b);
 }
 void act::lyricsSyncConfirm() {
     auto& G = g.lyrics.guide;
     if (!G.active) return;
     gMeta.confirmed = 1; persistMeta();
-    G.active = false; G.doneUntil = act::now() + 2.5; G.doneMsg = "이 곡의 가사 싱크를 저장했어요";
+    G.active = false; G.doneUntil = act::now() + 2.5; G.doneMsg = T("이 곡의 가사 싱크를 저장했어요");
 }
 void act::lyricsSyncDismiss() { g.lyrics.guide.active = false; g.lyrics.guide.doneUntil = 0; }
 void act::lyricsSyncReplay() {
@@ -374,7 +375,7 @@ void act::lyricsSyncReplay() {
 }
 void act::lyricsAutoAlign() {
     auto L = g.lyrics.data;
-    if (!L || !L->synced || !gInfo.audio) { g.notify("동기 가사가 있어야 자동 맞춤을 할 수 있어요"); return; }
+    if (!L || !L->synced || !gInfo.audio) { g.notify(T("동기 가사가 있어야 자동 맞춤을 할 수 있어요")); return; }
     const int gen = gGen;
     auto audio = gInfo.audio;
     g.lyrics.busy = true;
@@ -383,8 +384,8 @@ void act::lyricsAutoAlign() {
         postUi([gen, a] {
             if (gen != gGen) return;
             g.lyrics.busy = false;
-            if (a.ok) { act::lyricsSetOffset(a.offset); char b[96]; snprintf(b, sizeof b, "자동 싱크: %+.1f초", a.offset); g.notify(b); }
-            else g.notify("자동으로 맞추지 못했어요. 반주만 있는 영상이면 '탭 싱크'를 써 주세요", 5);
+            if (a.ok) { act::lyricsSetOffset(a.offset); char b[256]; snprintf(b, sizeof b, T("자동 싱크: %+.1f초"), a.offset); g.notify(b); }
+            else g.notify(T("자동으로 맞추지 못했어요. 반주만 있는 영상이면 '탭 싱크'를 써 주세요"), 5);
         });
     }).detach();
 }
@@ -392,7 +393,7 @@ void act::lyricsAutoAlign() {
 void act::lyricsApplyEdit(const std::string& lrc) {
     LyricsBlob b{"lrc", lrc};
     auto L = std::make_shared<Lyrics>(lyricsFromBlob(b, g.song.lenSec));
-    L->source = "직접 편집";
+    L->source = T("직접 편집");
     prepareRuby(*L);
     CacheMeta m; m.type = b.type; m.source = "직접 편집"; m.offset = 0; m.confirmed = 1;
     g.lyrics.busy = false;
@@ -402,7 +403,8 @@ void act::lyricsApplyEdit(const std::string& lrc) {
 bool act::pickLyricsFile(std::string& content, std::string& ext) {
     wchar_t file[MAX_PATH] = L"";
     OPENFILENAMEW ofn{}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = GetActiveWindow();
-    ofn.lpstrFilter = L"가사 파일 (lrc, srt, ass, vtt, txt)\0*.lrc;*.srt;*.ass;*.ssa;*.vtt;*.txt\0모든 파일\0*.*\0";
+    const std::wstring filter = fileFilter(T("가사 파일 (lrc, srt, ass, vtt, txt)"), L"*.lrc;*.srt;*.ass;*.ssa;*.vtt;*.txt");
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return false;
     const fs::path p(file);
@@ -419,13 +421,13 @@ bool act::saveTextFile(const std::string& suggestedName, const std::string& ext,
     const std::wstring wext = wFromU8(ext);
     std::wstring filter = wFromU8(filterDesc) + L" (*." + wext + L")";
     filter.push_back(L'\0'); filter += L"*." + wext; filter.push_back(L'\0');
-    filter += L"모든 파일"; filter.push_back(L'\0'); filter += L"*.*"; filter.push_back(L'\0'); filter.push_back(L'\0');
+    filter += wFromU8(T("모든 파일")); filter.push_back(L'\0'); filter += L"*.*"; filter.push_back(L'\0'); filter.push_back(L'\0');
     OPENFILENAMEW ofn{}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = GetActiveWindow();
     ofn.lpstrFilter = filter.c_str(); ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH; ofn.lpstrDefExt = wext.c_str();
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&ofn)) return false;
     std::ofstream o(fs::path(file), std::ios::binary);
-    if (!o) { g.notify("파일을 쓸 수 없어요"); return false; }
+    if (!o) { g.notify(T("파일을 쓸 수 없어요")); return false; }
     if (bom) o.write("\xEF\xBB\xBF", 3);
     o.write(content.data(), (std::streamsize)content.size());
     savedPath = u8FromW(file);
@@ -436,12 +438,12 @@ static void applyLyricsFileContent(const std::string& content, const std::string
     LyricsBlob b;
     b.content = lyricsFileToText(content, ext, b.type);   // srt·ass 는 LRC 로 바꿔서
     auto L = std::make_shared<Lyrics>(lyricsFromBlob(b, g.song.lenSec));
-    if (L->empty()) { g.notify("가사를 읽지 못했어요"); return; }
+    if (L->empty()) { g.notify(T("가사를 읽지 못했어요")); return; }
     prepareRuby(*L);
     CacheMeta m; m.type = b.type; m.source = "가사 파일";
     applyResult(gGen, L, b, m, statusFor(*L, m));
     persistMeta();
-    g.notify("가사 파일을 가져와 적용했어요");
+    g.notify(T("가사 파일을 가져와 적용했어요"));
 }
 void act::lyricsOpenFile() {
     std::string content, ext;
@@ -452,8 +454,8 @@ void act::lyricsOpenPath(const std::string& u8path) {
     const fs::path p(wFromU8(u8path));
     const std::string content = toUtf8Text(readFile(p));
     const std::string ext = u8FromW(p.extension().wstring());
-    if (content.empty()) { g.notify("가사 파일을 읽지 못했어요"); return; }
+    if (content.empty()) { g.notify(T("가사 파일을 읽지 못했어요")); return; }
     if (guiDropLyrics(content, ext)) return;   // 가사 편집기가 열려 있으면 편집기로
-    if (!g.song.loaded) { g.notify("곡을 재생한 뒤 가사 파일을 놓아 주세요"); return; }
+    if (!g.song.loaded) { g.notify(T("곡을 재생한 뒤 가사 파일을 놓아 주세요")); return; }
     applyLyricsFileContent(content, ext);
 }

@@ -106,6 +106,7 @@ jobs:
           mkdir -p "$P/presets" "$P/LICENSES"
           cp out/KaraEnv.exe "$P/"
           cp -r dic "$P/dic"
+          cp -r fonts "$P/fonts"
           cp README.md CODE_SIGNING_POLICY.md PRIVACY.md LICENSE THIRD_PARTY_NOTICES.md "$P/"
           cp dist/*.txt "$P/"
           cp dist/LICENSES/* "$P/LICENSES/"

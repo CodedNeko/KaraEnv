@@ -1,4 +1,5 @@
 // updater.cpp — GitHub 최신 릴리스로 업데이트 (설명은 updater.h)
+#include "../i18n.h"
 #include "updater.h"
 #include "winapp.h"
 #include "../version.h"
@@ -83,25 +84,25 @@ int compareVersions(const std::string& a, const std::string& b) {
 bool fetchLatest(Release& out, std::string& err) {
     std::string body; int status = 0;
     const std::wstring path = wFromU8(std::string("/repos/") + KARAENV_GITHUB_REPO + "/releases/latest");
-    if (!httpGet(L"api.github.com", path, body, status)) { err = "GitHub에 연결하지 못했어요 (인터넷 연결 확인)"; return false; }
-    if (status == 404) { err = "아직 공개된 릴리스가 없어요"; return false; }
-    if (status == 403 || status == 429) { err = "GitHub 요청이 잠시 막혔어요. 조금 뒤에 다시 확인해 주세요"; return false; }
-    if (status != 200) { err = "GitHub 응답 오류 (" + std::to_string(status) + ")"; return false; }
+    if (!httpGet(L"api.github.com", path, body, status)) { err = T("GitHub에 연결하지 못했어요 (인터넷 연결 확인)"); return false; }
+    if (status == 404) { err = T("아직 공개된 릴리스가 없어요"); return false; }
+    if (status == 403 || status == 429) { err = T("GitHub 요청이 잠시 막혔어요. 조금 뒤에 다시 확인해 주세요"); return false; }
+    if (status != 200) { err = trf("GitHub 응답 오류 (%d)", status); return false; }
     kara::Json j;
-    if (!kara::parseJson(body, j) || j.type != kara::Json::Obj) { err = "릴리스 정보를 읽지 못했어요"; return false; }
+    if (!kara::parseJson(body, j) || j.type != kara::Json::Obj) { err = T("릴리스 정보를 읽지 못했어요"); return false; }
     Release r;
     r.tag = j["tag_name"].str();
     const auto pv = parts(r.tag);
     for (size_t i = 0; i < pv.size(); ++i) r.version += (i ? "." : "") + std::to_string(pv[i]);
     r.name = j["name"].str(); r.notes = j["body"].str(); r.page = j["html_url"].str();
-    if (r.version.empty()) { err = "릴리스 버전을 알 수 없어요 (" + r.tag + ")"; return false; }
+    if (r.version.empty()) { err = trf("릴리스 버전을 알 수 없어요 (%s)", r.tag.c_str()); return false; }
     for (auto& a : j["assets"].a) {
         const std::string n = a["name"].str(), u = a["browser_download_url"].str();
         if (n == "SHA256SUMS.txt") r.sumsUrl = u;
         else if (n.size() > 10 && n.rfind("KaraEnv-", 0) == 0 && n.find("-win64.zip") != std::string::npos) { r.zipUrl = u; r.zipName = n; r.zipBytes = a["size"].num(); }
     }
-    if (r.zipUrl.empty()) { err = "릴리스에 Windows용 ZIP이 없어요"; return false; }
-    if (r.sumsUrl.empty()) { err = "릴리스에 SHA256SUMS.txt가 없어서 받은 파일을 확인할 수 없어요"; return false; }
+    if (r.zipUrl.empty()) { err = T("릴리스에 Windows용 ZIP이 없어요"); return false; }
+    if (r.sumsUrl.empty()) { err = T("릴리스에 SHA256SUMS.txt가 없어서 받은 파일을 확인할 수 없어요"); return false; }
     out = r;
     return true;
 }
@@ -112,10 +113,10 @@ bool prepare(const Release& r, const std::function<void(const std::string&)>& st
     fs::remove_all(w, ec); fs::create_directories(w, ec);
     // 1) 해시 목록
     std::string sums;
-    status("업데이트 정보 확인 중…");
+    status(T("업데이트 정보 확인 중…"));
     // browser_download_url 은 github.com → objects.githubusercontent.com 으로 넘어가므로 URLDownloadToFile 로 받음
     const fs::path sumsFile = w / L"SHA256SUMS.txt";
-    if (!downloadWithProgress(wFromU8(r.sumsUrl), sumsFile.wstring(), "확인 정보", [](const std::string&) {})) { err = "SHA256SUMS.txt를 받지 못했어요"; return false; }
+    if (!downloadWithProgress(wFromU8(r.sumsUrl), sumsFile.wstring(), T("확인 정보"), [](const std::string&) {})) { err = T("SHA256SUMS.txt를 받지 못했어요"); return false; }
     { std::ifstream f(sumsFile, std::ios::binary); std::stringstream ss; ss << f.rdbuf(); sums = ss.str(); }
     std::string want;
     {
@@ -129,23 +130,23 @@ bool prepare(const Release& r, const std::function<void(const std::string&)>& st
         }
     }
     std::transform(want.begin(), want.end(), want.begin(), [](char c) { return (char)tolower((unsigned char)c); });
-    if (want.size() != 64) { err = "SHA256SUMS.txt에 " + r.zipName + " 항목이 없어요"; return false; }
+    if (want.size() != 64) { err = trf("SHA256SUMS.txt에 %s 항목이 없어요", r.zipName.c_str()); return false; }
     // 2) ZIP
     const fs::path zip = w / wFromU8(r.zipName);
-    if (!downloadWithProgress(wFromU8(r.zipUrl), zip.wstring(), "KaraEnv " + r.version, status)) { err = "업데이트 파일을 받지 못했어요 (인터넷 연결 확인)"; return false; }
-    status("받은 파일 확인 중…");
+    if (!downloadWithProgress(wFromU8(r.zipUrl), zip.wstring(), "KaraEnv " + r.version, status)) { err = T("업데이트 파일을 받지 못했어요 (인터넷 연결 확인)"); return false; }
+    status(T("받은 파일 확인 중…"));
     const std::string got = sha256File(zip);
-    if (got != want) { appLog("업데이트 해시 불일치: " + got + " / " + want); err = "받은 파일이 손상되었어요 (해시가 달라요). 다시 시도해 주세요"; fs::remove(zip, ec); return false; }
+    if (got != want) { appLog("업데이트 해시 불일치: " + got + " / " + want); err = T("받은 파일이 손상되었어요 (해시가 달라요). 다시 시도해 주세요"); fs::remove(zip, ec); return false; }
     // 3) 풀기
-    status("압축 푸는 중…");
+    status(T("압축 푸는 중…"));
     const fs::path x = w / L"x";
-    if (!extractZip(zip.wstring(), x.wstring())) { err = "압축을 풀지 못했어요 (Windows 10 1803 이상 필요)"; return false; }
+    if (!extractZip(zip.wstring(), x.wstring())) { err = T("압축을 풀지 못했어요 (Windows 10 1803 이상 필요)"); return false; }
     fs::path root = x / L"KaraEnv";
     if (!fs::exists(root / L"KaraEnv.exe", ec)) {   // 폴더 이름이 다르면 KaraEnv.exe 가 있는 곳을 찾음
         root.clear();
         for (auto& e : fs::recursive_directory_iterator(x, ec))
             if (e.is_regular_file(ec) && _wcsicmp(e.path().filename().c_str(), L"KaraEnv.exe") == 0) { root = e.path().parent_path(); break; }
-        if (root.empty()) { err = "업데이트 파일 안에 KaraEnv.exe가 없어요"; return false; }
+        if (root.empty()) { err = T("업데이트 파일 안에 KaraEnv.exe가 없어요"); return false; }
     }
     fs::remove(zip, ec);
     staged = root;
@@ -179,9 +180,9 @@ bool apply(const fs::path& staged, fs::path& relaunch, std::string& err) {
         }
         ++copied;
     }
-    if (!fs::exists(self, ec)) { err = "새 실행 파일을 복사하지 못했어요"; return false; }
+    if (!fs::exists(self, ec)) { err = T("새 실행 파일을 복사하지 못했어요"); return false; }
     appLog("업데이트 적용: 바꾼 파일 " + std::to_string(copied) + "개, 같은 파일 " + std::to_string(skipped) + "개, 실패 " + std::to_string(failed) + "개");
-    if (failed > 0 && copied == 0) { err = "파일을 바꾸지 못했어요 (쓰기 권한이 있는 폴더인지 확인)"; return false; }
+    if (failed > 0 && copied == 0) { err = T("파일을 바꾸지 못했어요 (쓰기 권한이 있는 폴더인지 확인)"); return false; }
     relaunch = self;
     return true;
 }

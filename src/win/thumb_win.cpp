@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "../i18n.h"
 #include "../app.h"
 #include "../lyrics.h"
 #include "winapp.h"
@@ -218,7 +219,7 @@ void thumbSearchRun(int gen, int source, const std::string& query, const YtTools
                 }
                 if (hits.size() >= 6) break;
             }
-            if (hits.empty()) msg = "Apple Music에서 찾지 못했어요. 가수·제목을 바꿔 보거나 다른 곳에서 찾아 보세요";
+            if (hits.empty()) msg = T("Apple Music에서 찾지 못했어요. 가수·제목을 바꿔 보거나 다른 곳에서 찾아 보세요");
         } else if (source == 1) {   // Deezer 검색 API
             std::string body;
             if (fetchUrl("https://api.deezer.com/search?q=" + kara::urlEncode(query) + "&limit=25", body)) {
@@ -239,10 +240,10 @@ void thumbSearchRun(int gen, int source, const std::string& query, const YtTools
                         if (hits.size() >= 15) break;
                     }
                 }
-            } else msg = "Deezer에 연결하지 못했어요 (인터넷 연결 확인)";
-            if (hits.empty() && msg.empty()) msg = "Deezer에서 찾지 못했어요. 가수·제목을 바꿔 보거나 다른 곳에서 찾아 보세요";
+            } else msg = T("Deezer에 연결하지 못했어요 (인터넷 연결 확인)");
+            if (hits.empty() && msg.empty()) msg = T("Deezer에서 찾지 못했어요. 가수·제목을 바꿔 보거나 다른 곳에서 찾아 보세요");
         } else {   // YouTube (yt-dlp 검색)
-            if (tools.ytdlp.empty()) msg = "유튜브 도구가 없어요 · 설정 → 유튜브 도구에서 설치하세요";
+            if (tools.ytdlp.empty()) msg = T("유튜브 도구가 없어요 · 설정 → 유튜브 도구에서 설치하세요");
             else {
                 std::vector<YtHit> yh; std::string err;
                 if (ytSearch(tools, query, 12, yh, err, nullptr)) {
@@ -253,8 +254,8 @@ void thumbSearchRun(int gen, int source, const std::string& query, const YtTools
                                   "https://i.ytimg.com/vi/" + y.id + "/mqdefault.jpg"};
                         hits.push_back(h);
                     }
-                    if (hits.empty()) msg = "유튜브 검색 결과가 없어요";
-                } else msg = "유튜브에서 찾지 못했어요: " + err;
+                    if (hits.empty()) msg = T("유튜브 검색 결과가 없어요");
+                } else msg = T("유튜브에서 찾지 못했어요: ") + err;
             }
         }
         // 목록 먼저, 그다음 작은 그림을 차례로
@@ -295,7 +296,7 @@ void thumbDownloadPick(int queueId, int gen, std::vector<std::string> urls, bool
         CoUninitialize();
         postUi([queueId, gen, saved] {
             if (g.ts.gen == gen) { g.ts.picking = false; g.ts.pickIndex = -1; }
-            if (saved.empty()) { g.notify("썸네일을 받지 못했어요"); return; }
+            if (saved.empty()) { g.notify(T("썸네일을 받지 못했어요")); return; }
             applyUserThumb(queueId, saved);
         });
     }).detach();

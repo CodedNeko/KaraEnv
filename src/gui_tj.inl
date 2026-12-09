@@ -72,7 +72,7 @@ static Final FIN;
 static void shearSince(ImDrawList* dl, int v0, float pivotY, float k) {
     for (int i = v0; i < dl->VtxBuffer.Size; ++i) { ImDrawVert& v = dl->VtxBuffer[i]; v.pos.x += (pivotY - v.pos.y) * k; }
 }
-static ImFont* fontFor(const std::string& s, bool bold = true) { return (FJ && hasJapaneseScript(s) && hasKana(s)) ? FJ : (bold ? FB : F); }
+static ImFont* fontFor(const std::string& s, bool bold = true) { return lyFont(s, bold); }
 static float fitSize(ImFont* f, float sz, float maxW, const std::string& s) {
     const float w = f->CalcTextSizeA(sz, FLT_MAX, 0, s.c_str()).x;
     return w > maxW && w > 0 ? sz * maxW / w : sz;
@@ -117,7 +117,7 @@ static SongInfo songInfo() {
         if (!cur.userTitle.empty()) si.title = cur.userTitle;
         si.artist = cur.userArtist;
     }
-    if (found) si.source = cur.isUrl ? ("YouTube" + (cur.uploader.empty() ? std::string() : " · " + cur.uploader)) : "파일";
+    if (found) si.source = cur.isUrl ? ("YouTube" + (cur.uploader.empty() ? std::string() : " · " + cur.uploader)) : T("파일");
     // 반주(MR) 영상인지
     std::string low = g.song.title; for (char& c : low) c = (char)std::tolower((unsigned char)c);
     auto word = [&](const char* w) {
@@ -394,7 +394,7 @@ static void titleCard(ImDrawList* dl, ImVec2 o, float W, float H, float al, cons
     if (!si.artist.empty()) {
         const float s3 = H * 0.032f;
         ImFont* af = fontFor(si.artist, false);
-        const std::string lab = "노래", art = clip(af, s3, tw - s3 * 3, si.artist);
+        const std::string lab = T("노래"), art = clip(af, s3, tw - s3 * 3, si.artist);
         const float lw = FB->CalcTextSizeA(s3, FLT_MAX, 0, lab.c_str()).x, aw = af->CalcTextSizeA(s3, FLT_MAX, 0, art.c_str()).x;
         const float x = tcx - (lw + s3 * 0.9f + aw) / 2, y = f0.y + fh * 0.78f - s3 / 2;
         dl->AddText(FB, s3, ImVec2(x, y), A(IM_COL32(150, 140, 255, 255)), lab.c_str());
@@ -404,30 +404,33 @@ static void titleCard(ImDrawList* dl, ImVec2 o, float W, float H, float al, cons
     if (idle) {
         const float rs = H * 0.026f;
         const ImVec2 p0(o.x + W * 0.125f, o.y + H * 0.578f);
-        const char* tips[] = {"Space  재생/일시정지     N  다음 곡", "↑ ↓  키 변경     ← →  5초 이동", "E  가사 편집", "Esc  일반 화면으로"};
+        const char* tips[] = {T("Space  재생/일시정지     N  다음 곡"), T("↑ ↓  키 변경     ← →  5초 이동"), T("E  가사 편집"), T("Esc  일반 화면으로")};
         dl->AddRectFilled(p0, ImVec2(o.x + W * 0.53f, p0.y + rs * 1.42f * 4 + H * 0.024f), A(IM_COL32(10, 6, 16, 150)));
         for (int i = 0; i < 4; ++i) dl->AddText(F, rs, ImVec2(p0.x + W * 0.012f, p0.y + H * 0.012f + i * rs * 1.42f), A(IM_COL32(230, 230, 238, 255)), tips[i]);
     } else {
     const ImVec2 p0(o.x + W * 0.125f, o.y + H * 0.578f), p1(o.x + W * 0.53f, o.y + H * 0.745f);
     dl->AddRectFilled(p0, p1, A(IM_COL32(10, 6, 16, 150)));
-    const float rs = H * 0.026f, lx = p0.x + W * 0.012f, vx = lx + rs * 4.6f;
+    const float rs = H * 0.026f, lx = p0.x + W * 0.012f;
+    float labW = rs * 3.8f;   // 이름 칸 폭: 화면 언어에 따라 가장 긴 이름에 맞춤
+    for (const char* l : {T("현재음정"), T("템포"), T("상태"), T("반주")}) labW = std::max(labW, FB->CalcTextSizeA(rs, FLT_MAX, 0, l).x);
+    const float vx = lx + labW + rs * 0.8f;
     float ry = p0.y + H * 0.012f;
     auto row = [&](const char* lab, const std::string& val, const char* lab2 = nullptr, const std::string& val2 = std::string()) {
         dl->AddText(FB, rs, ImVec2(lx, ry), A(IM_COL32(160, 150, 255, 255)), lab);
         dl->AddText(F, rs, ImVec2(vx, ry), A(IM_COL32(240, 240, 244, 255)), clip(F, rs, p1.x - vx - W * 0.01f, val).c_str());
         if (lab2) {
-            const float x2 = vx + rs * 4.2f;
+            const float x2 = vx + std::max(rs * 4.2f, F->CalcTextSizeA(rs, FLT_MAX, 0, val.c_str()).x + rs * 1.2f);
             dl->AddText(FB, rs, ImVec2(x2, ry), A(IM_COL32(160, 150, 255, 255)), lab2);
-            dl->AddText(F, rs, ImVec2(x2 + rs * 3.6f, ry), A(IM_COL32(240, 240, 244, 255)), val2.c_str());
+            dl->AddText(F, rs, ImVec2(x2 + std::max(rs * 3.6f, FB->CalcTextSizeA(rs, FLT_MAX, 0, lab2).x + rs * 0.6f), ry), A(IM_COL32(240, 240, 244, 255)), val2.c_str());
         }
         ry += rs * 1.42f;
     };
     if (g.song.analyzed && !loading) {
-        row("현재음정", keyName(g.song.keyRoot + g.song.mrKey, g.song.keyMinor), "원음정", keyName(g.song.keyRoot, g.song.keyMinor));
-        char b[64]; snprintf(b, sizeof b, "%.0f BPM  (%d%%)", g.song.bpm * g.song.tempo, (int)std::lround(g.song.tempo * 100));
-        row("템포", b);
-    } else row("상태", loading ? std::string("준비 중") : std::string("-"));
-    if (!si.source.empty()) row("반주", si.source);
+        row(T("현재음정"), keyName(g.song.keyRoot + g.song.mrKey, g.song.keyMinor), T("원음정"), keyName(g.song.keyRoot, g.song.keyMinor));
+        char b[256]; snprintf(b, sizeof b, "%.0f BPM  (%d%%)", g.song.bpm * g.song.tempo, (int)std::lround(g.song.tempo * 100));
+        row(T("템포"), b);
+    } else row(T("상태"), loading ? std::string(T("준비 중")) : std::string("-"));
+    if (!si.source.empty()) row(T("반주"), si.source);
     }
     {   // 왼쪽 아래 작은 표시
         const float bs = H * 0.03f, x = o.x + W * 0.14f, y = o.y + H * 0.815f;
@@ -446,7 +449,7 @@ static void titleCard(ImDrawList* dl, ImVec2 o, float W, float H, float al, cons
         DrawIcon(dl, IC_MIC, ImVec2(x + r, cy + r * 0.1f), r * 0.62f, A(IM_COL32(10, 10, 12, 255)), r * 0.09f / S);
         dl->AddText(FB, bs, ImVec2(x + r * 2 + bs * 0.4f, cy - bs * 0.62f), A(IM_COL32_WHITE), "KaraEnv");
         const float ss = H * 0.022f;
-        textC(dl, F, ss, (q0.x + q1.x) / 2, q1.y - ss * 2.2f, loading ? g.song.loadMsg : std::string("실시간 보컬 이펙트 노래방"), A(IM_COL32(170, 170, 178, 255)));
+        textC(dl, F, ss, (q0.x + q1.x) / 2, q1.y - ss * 2.2f, loading ? g.song.loadMsg : std::string(T("실시간 보컬 이펙트 노래방")), A(IM_COL32(170, 170, 178, 255)));
     }
 }
 
@@ -456,8 +459,13 @@ static void topBar(ImDrawList* dl, ImVec2 o, float W, float H, float al, const S
     const float y0 = o.y + H * 0.038f, h = H * 0.064f, fs = H * 0.033f;
     const ImVec2 l0(o.x + W * 0.04f, y0), l1(o.x + W * 0.158f, y0 + h);
     dl->AddRectFilled(l0, l1, A(IM_COL32(226, 226, 232, 240)));
-    dl->AddText(FB, fs, ImVec2(l0.x + W * 0.012f, y0 + (h - fs) / 2 - fs * 0.05f), A(IM_COL32(30, 30, 36, 255)), "현재곡");
     const ImVec2 nc(l1.x - h * 0.42f, y0 + h / 2);
+    {   // '현재곡': 음표 동그라미 앞까지 들어가게 (긴 언어는 글자를 줄임)
+        const float room = nc.x - h * 0.3f - (l0.x + W * 0.012f);
+        float lf = fs; const float tw = FB->CalcTextSizeA(lf, FLT_MAX, 0, T("현재곡")).x;
+        if (tw > room) lf *= room / tw;
+        dl->AddText(FB, lf, ImVec2(l0.x + W * 0.012f, y0 + (h - lf) / 2 - lf * 0.05f), A(IM_COL32(30, 30, 36, 255)), T("현재곡"));
+    }
     dl->AddCircleFilled(nc, h * 0.25f, A(IM_COL32(30, 30, 36, 255)));
     dl->AddText(FB, h * 0.34f, ImVec2(nc.x - h * 0.1f, nc.y - h * 0.19f), A(IM_COL32_WHITE), "♪");
     const ImVec2 r0(l1.x, y0), r1(o.x + W * 0.85f, y0 + h);
@@ -478,7 +486,7 @@ static void topBar(ImDrawList* dl, ImVec2 o, float W, float H, float al, const S
         if (ImGui::IsItemHovered()) {
             dl->AddRect(r0, r1, A(IM_COL32(255, 255, 255, 60)), 0, 0, 1.0f);
             DrawIcon(dl, IC_EDIT, ImVec2(r1.x - h * 0.5f, y0 + h / 2), h * 0.22f, A(IM_COL32(230, 230, 240, 220)));
-            ImGui::SetTooltip("눌러서 곡 정보(제목·가수) 고치기");
+            ImGui::SetTooltip(T("눌러서 곡 정보(제목·가수) 고치기"));
         }
         if (ImGui::IsItemClicked()) metaed::openFor(g.song.queueId);
     }
@@ -500,11 +508,15 @@ static void scoreRow(ImDrawList* dl, ImVec2 o, float W, float H, float al) {
     {
         const float s1 = H * 0.05f, s2 = H * 0.022f, x = o.x + W * 0.035f;
         const int v0 = dl->VtxBuffer.Size;
-        outlinedText(dl, FB, s1, ImVec2(x, y0 - s1 * 0.55f), "실시간", IM_COL32(150, 235, 255, 255), IM_COL32(10, 40, 90, 255), s1 * 0.06f, al);
-        outlinedText(dl, FB, s1, ImVec2(x + s1 * 0.6f, y0 + s1 * 0.45f), "채점", IM_COL32(150, 235, 255, 255), IM_COL32(10, 40, 90, 255), s1 * 0.06f, al);
-        const float lw = FB->CalcTextSizeA(s1, FLT_MAX, 0, "실시간").x;
-        outlinedText(dl, FB, s2, ImVec2(x + lw + s2 * 0.5f, y0 - s1 * 0.25f), "LIVE", IM_COL32_WHITE, IM_COL32(10, 40, 90, 255), s2 * 0.08f, al);
-        outlinedText(dl, FB, s2, ImVec2(x + lw + s2 * 0.5f, y0 + s1 * 0.75f), "SCORE", IM_COL32_WHITE, IM_COL32(10, 40, 90, 255), s2 * 0.08f, al);
+        const char* l1 = T("실시간");
+        const char* l2 = T("채점");
+        outlinedText(dl, FB, s1, ImVec2(x, y0 - s1 * 0.55f), l1, IM_COL32(150, 235, 255, 255), IM_COL32(10, 40, 90, 255), s1 * 0.06f, al);
+        outlinedText(dl, FB, s1, ImVec2(x + s1 * 0.6f, y0 + s1 * 0.45f), l2, IM_COL32(150, 235, 255, 255), IM_COL32(10, 40, 90, 255), s1 * 0.06f, al);
+        if (g.lang != LANG_EN) {   // 작은 영어 꼬리표 (영어 화면에서는 같은 말이라 뺌) — 각 줄 글자 바로 뒤에
+            const float w1 = std::max(FB->CalcTextSizeA(s1, FLT_MAX, 0, l1).x, s1 * 0.6f + FB->CalcTextSizeA(s1, FLT_MAX, 0, l2).x), w2 = w1;
+            outlinedText(dl, FB, s2, ImVec2(x + w1 + s2 * 0.5f, y0 - s1 * 0.25f), "LIVE", IM_COL32_WHITE, IM_COL32(10, 40, 90, 255), s2 * 0.08f, al);
+            outlinedText(dl, FB, s2, ImVec2(x + w2 + s2 * 0.5f, y0 + s1 * 0.75f), "SCORE", IM_COL32_WHITE, IM_COL32(10, 40, 90, 255), s2 * 0.08f, al);
+        }
         shearSince(dl, v0, y0 + s1 * 0.5f, 0.18f);
     }
     // SCORE 상자
@@ -514,7 +526,7 @@ static void scoreRow(ImDrawList* dl, ImVec2 o, float W, float H, float al) {
         const float ss = h * 0.36f, ns = h * 0.82f;
         const int v0 = dl->VtxBuffer.Size;
         dl->AddText(FB, ss, ImVec2(b0.x + h * 0.25f, b0.y + h * 0.36f), A(IM_COL32(40, 40, 50, 255)), "SCORE");
-        char sb[16]; snprintf(sb, sizeof sb, "%.2f", g.scorer.scoreF());
+        char sb[256]; snprintf(sb, sizeof sb, "%.2f", g.scorer.scoreF());
         const float nw = FB->CalcTextSizeA(ns, FLT_MAX, 0, sb).x;
         dl->AddText(FB, ns, ImVec2(b1.x - h * 0.3f - nw, b0.y + (h - ns) / 2 - ns * 0.06f), A(IM_COL32(0, 132, 156, 255)), sb);
         shearSince(dl, v0, b0.y + h / 2, 0.15f);
@@ -541,7 +553,7 @@ static void scoreRow(ImDrawList* dl, ImVec2 o, float W, float H, float al) {
     }
     // 콤보
     {
-        char cb[16]; snprintf(cb, sizeof cb, "%03d", std::min(J.combo, 999));
+        char cb[256]; snprintf(cb, sizeof cb, "%03d", std::min(J.combo, 999));
         const float ns = H * 0.07f, ls = H * 0.034f, x = o.x + W * 0.77f, y = y0 + h / 2 - ns * 0.6f;
         const int v0 = dl->VtxBuffer.Size;
         outlinedText(dl, FB, ns, ImVec2(x, y), cb, IM_COL32(255, 140, 0, 255), IM_COL32(70, 26, 0, 255), ns * 0.06f, al);
@@ -609,26 +621,26 @@ static void finalScreen(ImDrawList* dl, ImVec2 o, float W, float H) {
     dl->AddRectFilled(o, ImVec2(o.x + W, o.y + H), A(IM_COL32(8, 4, 20, 190)));
     const float cx = o.x + W / 2;
     const float shown = FIN.score * std::clamp((t - 0.3f) / 1.4f, 0.0f, 1.0f);
-    char sb[16]; snprintf(sb, sizeof sb, "%d", (int)std::lround(shown));
+    char sb[256]; snprintf(sb, sizeof sb, "%d", (int)std::lround(shown));
     const float ns = H * 0.30f;
     const float nw = FB->CalcTextSizeA(ns, FLT_MAX, 0, sb).x;
     const float ls = H * 0.045f;
     textC(dl, FB, ls, cx, o.y + H * 0.16f, "SCORE", A(IM_COL32(150, 220, 255, 255)));
     const int v0 = dl->VtxBuffer.Size;
     outlinedText(dl, FB, ns, ImVec2(cx - nw / 2, o.y + H * 0.22f), sb, IM_COL32(255, 255, 255, 255), IM_COL32(20, 50, 140, 255), ns * 0.035f, al);
-    dl->AddText(FB, ls * 1.4f, ImVec2(cx + nw / 2 + ls * 0.3f, o.y + H * 0.22f + ns * 0.72f), A(IM_COL32(255, 255, 255, 220)), "점");
+    dl->AddText(FB, ls * 1.4f, ImVec2(cx + nw / 2 + ls * 0.3f, o.y + H * 0.22f + ns * 0.72f), A(IM_COL32(255, 255, 255, 220)), T("점"));
     shearSince(dl, v0, o.y + H * 0.37f, 0.1f);
     if (t > 1.7f) {
-        const char* msg = FIN.score >= 95 ? "완벽한 무대였어요!" : FIN.score >= 85 ? "훌륭해요!" : FIN.score >= 70 ? "좋아요!" : "다음엔 더 잘할 수 있어요";
+        const char* msg = FIN.score >= 95 ? T("완벽한 무대였어요!") : FIN.score >= 85 ? T("훌륭해요!") : FIN.score >= 70 ? T("좋아요!") : T("다음엔 더 잘할 수 있어요");
         const float ms = H * 0.05f;
         const float mw = FB->CalcTextSizeA(ms, FLT_MAX, 0, msg).x;
         outlinedText(dl, FB, ms, ImVec2(cx - mw / 2, o.y + H * 0.58f), msg, IM_COL32(255, 220, 60, 255), IM_COL32(80, 30, 0, 255), ms * 0.06f, al);
-        char st[160];
-        snprintf(st, sizeof st, "음정 %d%%     안정감 %d%%     성량 %d%%     최대 콤보 %d", (int)std::lround(FIN.acc * 100), (int)std::lround(FIN.stab * 100),
+        char st[256];
+        snprintf(st, sizeof st, T("음정 %d%%     안정감 %d%%     성량 %d%%     최대 콤보 %d"), (int)std::lround(FIN.acc * 100), (int)std::lround(FIN.stab * 100),
                  (int)std::lround(FIN.cov * 100), FIN.maxCombo);
         textC(dl, F, H * 0.03f, cx, o.y + H * 0.69f, st, A(IM_COL32(230, 230, 240, 255)));
         std::string cnt;
-        for (int i = 0; i < 5; ++i) { char b[32]; snprintf(b, sizeof b, "%s%s %d", i ? "   " : "", kGrade[i], FIN.counts[i]); cnt += b; }
+        for (int i = 0; i < 5; ++i) { char b[256]; snprintf(b, sizeof b, "%s%s %d", i ? "   " : "", kGrade[i], FIN.counts[i]); cnt += b; }
         textC(dl, F, H * 0.024f, cx, o.y + H * 0.745f, cnt, A(IM_COL32(170, 170, 185, 255)));
     }
 }
@@ -682,7 +694,7 @@ static void controls(float W, float H, float slide) {   // slide: 0 = 다 보임
         // 마우스 위치(끄는 중엔 그 위치)의 시각 말풍선
         const float n = seekDrag ? seekN : std::clamp(io_mouseX() / std::max(1.0f, W), 0.0f, 1.0f);
         const int sec = (int)(n * g.song.lenSec);
-        char tb[16]; snprintf(tb, sizeof tb, "%d:%02d", sec / 60, sec % 60);
+        char tb[256]; snprintf(tb, sizeof tb, "%d:%02d", sec / 60, sec % 60);
         FontScope fb(FB, 13.0f);
         const ImVec2 ts = ImGui::CalcTextSize(tb);
         const float bx = std::clamp(W * n - ts.x / 2 - px(8), px(4), W - ts.x - px(20)), byy = y0 - px(14) - ts.y - px(8);
@@ -695,7 +707,7 @@ static void controls(float W, float H, float slide) {   // slide: 0 = 다 보임
     const float by = y0 + (bh - px(38)) / 2 + px(2);
     // 왼쪽: 시간
     {
-        auto mmss = [](double t) { char b[16]; const int s = (int)std::max(0.0, t); snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60); return std::string(b); };
+        auto mmss = [](double t) { char b[256]; const int s = (int)std::max(0.0, t); snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60); return std::string(b); };
         const std::string tt = g.song.loaded ? mmss(seekDrag ? seekN * g.song.lenSec : g.song.posSec) + " / " + mmss(g.song.lenSec) : std::string("-:-- / -:--");
         FontScope fb(FB, 14.0f);
         const ImVec2 ts = ImGui::CalcTextSize(tt.c_str());
@@ -706,17 +718,17 @@ static void controls(float W, float H, float slide) {   // slide: 0 = 다 보임
     const float rightW = px(96 + 8 + 116 + 8 + 96 + 8 + 110) + px(22);
     const float gx = std::clamp((W - groupW) / 2, px(130), std::max(px(130), W - rightW - px(20) - groupW));
     ImGui::SetCursorScreenPos(ImVec2(gx, by));
-    if (IconButton("tjplay", g.song.playing ? IC_PAUSE : IC_PLAY, 38, true, "재생 / 일시정지 (Space)")) act::togglePlay();
+    if (IconButton("tjplay", g.song.playing ? IC_PAUSE : IC_PLAY, 38, true, T("재생 / 일시정지 (Space)"))) act::togglePlay();
     ImGui::SameLine(0, px(6));
-    if (IconButton("tjnext", IC_NEXT, 38, false, "다음 곡 (N)")) act::nextSong();
+    if (IconButton("tjnext", IC_NEXT, 38, false, T("다음 곡 (N)"))) act::nextSong();
     ImGui::SameLine(0, px(22));
     ImGui::BeginDisabled(!g.song.loaded);
-    if (IconButton("tjbarp", IC_BARPREV, 38, false, "한 소절 뒤로 ( , )")) jumpBar(-1);
+    if (IconButton("tjbarp", IC_BARPREV, 38, false, T("한 소절 뒤로 ( , )"))) jumpBar(-1);
     ImGui::SameLine(0, px(6));
-    if (Button("간주 점프", false, 84, 38)) jumpInterlude();
-    ImGui::SetItemTooltip("간주 점프 (J) — 전주·간주·후주를 건너뜀");
+    if (Button(T("간주 점프"), false, 84, 38)) jumpInterlude();
+    ImGui::SetItemTooltip(T("간주 점프 (J) — 전주·간주·후주를 건너뜀"));
     ImGui::SameLine(0, px(6));
-    if (IconButton("tjbarn", IC_BARNEXT, 38, false, "한 소절 앞으로 ( . )")) jumpBar(+1);
+    if (IconButton("tjbarn", IC_BARNEXT, 38, false, T("한 소절 앞으로 ( . )"))) jumpBar(+1);
     ImGui::EndDisabled();
     auto label = [&](const char* s, float w) {
         ImGui::SameLine(0, px(22));
@@ -731,30 +743,30 @@ static void controls(float W, float H, float slide) {   // slide: 0 = 다 보임
         dl->AddText(ImVec2(p.x + (px(w) - ts.x) / 2, by + (px(38) - ts.y) / 2), C_WHITE, s);
         ImGui::Dummy(ImVec2(px(w), px(38))); ImGui::SameLine(0, 0);
     };
-    label("키", 30);
-    if (IconButton("tjk-", IC_MINUS, 38, false, "키 내리기 (↓)")) act::setKeyTempo(std::max(-12, g.song.mrKey - 1), g.song.tempo);
-    { char b[16]; snprintf(b, sizeof b, "%+d", g.song.mrKey); value(b, 40); }
-    if (IconButton("tjk+", IC_PLUS, 38, false, "키 올리기 (↑)")) act::setKeyTempo(std::min(12, g.song.mrKey + 1), g.song.tempo);
-    label("템포", 40);
-    if (IconButton("tjt-", IC_MINUS, 38, false, "느리게")) act::setKeyTempo(g.song.mrKey, std::max(0.5f, g.song.tempo - 0.05f));
-    { char b[16]; snprintf(b, sizeof b, "%d%%", (int)std::lround(g.song.tempo * 100)); value(b, 52); }
-    if (IconButton("tjt+", IC_PLUS, 38, false, "빠르게")) act::setKeyTempo(g.song.mrKey, std::min(1.5f, g.song.tempo + 0.05f));
+    label(T("키"), 30);
+    if (IconButton("tjk-", IC_MINUS, 38, false, T("키 내리기 (↓)"))) act::setKeyTempo(std::max(-12, g.song.mrKey - 1), g.song.tempo);
+    { char b[256]; snprintf(b, sizeof b, "%+d", g.song.mrKey); value(b, 40); }
+    if (IconButton("tjk+", IC_PLUS, 38, false, T("키 올리기 (↑)"))) act::setKeyTempo(std::min(12, g.song.mrKey + 1), g.song.tempo);
+    label(T("템포"), 40);
+    if (IconButton("tjt-", IC_MINUS, 38, false, T("느리게"))) act::setKeyTempo(g.song.mrKey, std::max(0.5f, g.song.tempo - 0.05f));
+    { char b[256]; snprintf(b, sizeof b, "%d%%", (int)std::lround(g.song.tempo * 100)); value(b, 52); }
+    if (IconButton("tjt+", IC_PLUS, 38, false, T("빠르게"))) act::setKeyTempo(g.song.mrKey, std::min(1.5f, g.song.tempo + 0.05f));
     ImGui::SameLine(0, px(22));
-    if (IconButton("tjrec", IC_REC, 38, g.recording, g.recording ? "녹화 멈추기 (R)" : "녹화 시작 (R)")) act::toggleRecord();
+    if (IconButton("tjrec", IC_REC, 38, g.recording, g.recording ? T("녹화 멈추기 (R)") : T("녹화 시작 (R)"))) act::toggleRecord();
     // 오른쪽: 가사 편집 · 나가기
     const float rw = px(96 + 8 + 116 + 8 + 96 + 8 + 110);
     ImGui::SetCursorScreenPos(ImVec2(W - px(22) - rw, by));
-    if (Button(g.tj.lyricsOn ? "가사 켜짐  L" : "가사 꺼짐  L", g.tj.lyricsOn, 96, 38)) { g.tj.lyricsOn = !g.tj.lyricsOn; }
-    ImGui::SetItemTooltip("노래방 모드에서 싱크 가사 보이기/숨기기 (L)\n영상만 보고 싶을 때 끄세요");
+    if (Button(g.tj.lyricsOn ? T("가사 켜짐  L") : T("가사 꺼짐  L"), g.tj.lyricsOn, 96, 38)) { g.tj.lyricsOn = !g.tj.lyricsOn; }
+    ImGui::SetItemTooltip(T("노래방 모드에서 싱크 가사 보이기/숨기기 (L)\n영상만 보고 싶을 때 끄세요"));
     ImGui::SameLine(0, px(8));
-    if (Button(g.tj.liveScore ? "채점 켜짐  S" : "채점 꺼짐  S", g.tj.liveScore, 116, 38)) toggleTjLiveScore();
-    ImGui::SetItemTooltip("실시간 채점 켜기/끄기 (S)");
+    if (Button(g.tj.liveScore ? T("채점 켜짐  S") : T("채점 꺼짐  S"), g.tj.liveScore, 116, 38)) toggleTjLiveScore();
+    ImGui::SetItemTooltip(T("실시간 채점 켜기/끄기 (S)"));
     ImGui::SameLine(0, px(8));
     ImGui::BeginDisabled(!g.song.loaded);
-    if (Button("가사 편집", false, 96, 38)) lyed::openEditor();
+    if (Button(T("가사 편집"), false, 96, 38)) lyed::openEditor();
     ImGui::EndDisabled();
     ImGui::SameLine(0, px(8));
-    if (Button("나가기  Esc", true, 110, 38)) act::setTjMode(false);
+    if (Button(T("나가기  Esc"), true, 110, 38)) act::setTjMode(false);
 }
 
 }  // namespace tjm
@@ -786,13 +798,13 @@ static void DrawTJMode() {
     if (entered) { lastSong = -2; prevFinal = g.finalScore; }
     if (g.song.queueId != lastSong) { lastSong = g.song.queueId; lastKey = g.song.mrKey; lastTempo = g.song.tempo; }
     if (g.song.mrKey != lastKey) {
-        char b[48];
-        if (g.song.mrKey == 0) snprintf(b, sizeof b, "원래 키");
-        else snprintf(b, sizeof b, "%s %d  키", g.song.mrKey > 0 ? "♯" : "♭", std::abs(g.song.mrKey));
+        char b[256];
+        if (g.song.mrKey == 0) snprintf(b, sizeof b, T("원래 키"));
+        else snprintf(b, sizeof b, T("%s %d  키"), g.song.mrKey > 0 ? "♯" : "♭", std::abs(g.song.mrKey));
         bigMsg = b; bigAt = act::now(); lastKey = g.song.mrKey;
     }
     if (std::fabs(g.song.tempo - lastTempo) > 0.001f) {
-        char b[48]; snprintf(b, sizeof b, "템포 %d%%", (int)std::lround(g.song.tempo * 100));
+        char b[256]; snprintf(b, sizeof b, T("템포 %d%%"), (int)std::lround(g.song.tempo * 100));
         bigMsg = b; bigAt = act::now(); lastTempo = g.song.tempo;
     }
     // 판정 갱신 + 끝난 곡 점수 잡기
@@ -826,11 +838,11 @@ static void DrawTJMode() {
             }
             if (downloading) {
                 s2.title = dlTitle; s2.artist.clear(); s2.source = "YouTube";
-                char b[96]; snprintf(b, sizeof b, "%s  %d%%", dlStage.empty() ? "받는 중" : dlStage.c_str(), (int)std::lround(prog * 100));
+                char b[256]; snprintf(b, sizeof b, "%s  %d%%", dlStage.empty() ? T("받는 중") : dlStage.c_str(), (int)std::lround(prog * 100));
                 titleCard(dl, o, W, H, 1.0f, s2, b, true);
             } else {
-                s2.title = "노래할 곡을 골라 주세요"; s2.artist.clear(); s2.source.clear(); s2.number = 0;
-                titleCard(dl, o, W, H, 1.0f, s2, "일반 화면에서 곡을 추가하면 여기서 바로 시작합니다", true, true);
+                s2.title = T("노래할 곡을 골라 주세요"); s2.artist.clear(); s2.source.clear(); s2.number = 0;
+                titleCard(dl, o, W, H, 1.0f, s2, T("일반 화면에서 곡을 추가하면 여기서 바로 시작합니다"), true, true);
             }
         }
     } else {
@@ -847,8 +859,8 @@ static void DrawTJMode() {
         if (hudA > 0.01f) {
             topBar(dl, o, W, H, hudA, si);
             if (g.tj.liveScore) {   // 실시간 채점 (기본 꺼짐, S 키) — 꺼도 판정은 계속 모아 곡 끝 점수 화면에 씀
-                scoreRow(dl, o, W, H, hudA);
                 pitchLane(dl, o, W, H, hudA);
+                scoreRow(dl, o, W, H, hudA);   // 음정 칸 위에 그려서 '실시간 채점' 글자가 가려지지 않게
             }
             // 간주 표시
             if (Ld && Ld->synced) {
@@ -856,7 +868,7 @@ static void DrawTJMode() {
                 const LyLine* prev = nullptr; const LyLine* next = nullptr;
                 for (auto& l : Ld->lines) { if (l.text.empty()) continue; if (l.t <= t) prev = &l; else { next = &l; break; } }
                 if (prev && next && t > prev->wipeEnd + 2.5 && next->t - t > 6.0) {
-                    char b[48]; snprintf(b, sizeof b, "♪ 간주 중  %d초 ♪", (int)std::ceil(next->t - t));
+                    char b[256]; snprintf(b, sizeof b, T("♪ 간주 중  %d초 ♪"), (int)std::ceil(next->t - t));
                     const float s = H * 0.04f, w = FB->CalcTextSizeA(s, FLT_MAX, 0, b).x;
                     // 위 가사 줄(큰 가사·후리가나 포함) 바로 위에 — 가사와 겹치지 않게
                     const float lyTop = gTjLyricsTop > 0 ? gTjLyricsTop : H * 0.60f;
@@ -909,25 +921,25 @@ static void DrawTJMode() {
             dl->AddRectFilled(p0, ImVec2(p0.x + pw, p0.y + ph), alpha(IM_COL32(8, 8, 12, 225), pa), ph / 2);
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, pa);
             FontScope f(F, 13.0f);
-            const ImVec2 ls = ImGui::CalcTextSize("가사 크기");
-            dl->AddText(ImVec2(p0.x + px(16), p0.y + (ph - ls.y) / 2), alpha(IM_COL32(200, 200, 210, 255), pa), "가사 크기");
+            const ImVec2 ls = ImGui::CalcTextSize(T("가사 크기"));
+            dl->AddText(ImVec2(p0.x + px(16), p0.y + (ph - ls.y) / 2), alpha(IM_COL32(200, 200, 210, 255), pa), T("가사 크기"));
             ImGui::SetCursorScreenPos(ImVec2(p0.x + px(12 + 64 + 6), p0.y + px(6)));
             ImGui::BeginDisabled(g.tj.bigLyrics <= 1.0f + 1e-4f);
-            if (IconButton("tjlyminus", IC_MINUS, 32, false, "가사 작게 ( - )")) tjLyricsSize(-0.05f);
+            if (IconButton("tjlyminus", IC_MINUS, 32, false, T("가사 작게 ( - )"))) tjLyricsSize(-0.05f);
             ImGui::EndDisabled();
             ImGui::SameLine(0, px(4));
-            char vb[16]; snprintf(vb, sizeof vb, "×%.2f", g.tj.bigLyrics);
+            char vb[256]; snprintf(vb, sizeof vb, "×%.2f", g.tj.bigLyrics);
             {
                 FontScope fb(FB, 14.5f);
                 const ImVec2 c = ImGui::GetCursorScreenPos(), ts = ImGui::CalcTextSize(vb);
                 dl->AddText(ImVec2(c.x + (px(58) - ts.x) / 2, c.y + (px(32) - ts.y) / 2), alpha(IM_COL32_WHITE, pa), vb);
                 ImGui::InvisibleButton("##tjlyv", ImVec2(px(58), px(32)));
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) g.tj.bigLyrics = 1.5f;
-                ImGui::SetItemTooltip("두 번 누르면 ×1.50");
+                ImGui::SetItemTooltip(T("두 번 누르면 ×1.50"));
             }
             ImGui::SameLine(0, px(4));
             ImGui::BeginDisabled(g.tj.bigLyrics >= 1.5f - 1e-4f);
-            if (IconButton("tjlyplus", IC_PLUS, 32, false, "가사 크게 ( = )")) tjLyricsSize(+0.05f);
+            if (IconButton("tjlyplus", IC_PLUS, 32, false, T("가사 크게 ( = )"))) tjLyricsSize(+0.05f);
             ImGui::EndDisabled();
             ImGui::PopStyleVar();
         }

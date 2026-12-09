@@ -1,6 +1,7 @@
 // youtube.cpp — yt-dlp 프로세스 실행/파싱
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "../i18n.h"
 #include "youtube.h"
 
 #include <windows.h>
@@ -102,8 +103,8 @@ static std::wstring findCached(const std::wstring& dir, const std::wstring& pref
 
 bool ytDownload(const YtTools& tools, const std::string& url, const std::wstring& cacheDir,
                 std::function<void(const std::string&, float)> progress, YtResult& out, std::string& err, std::atomic<bool>* cancel, bool withVideo) {
-    if (tools.ytdlp.empty()) { err = "yt-dlp 없음 (설정 → 유튜브 도구 설치)"; return false; }
-    if (!ytValidUrl(url)) { err = "올바른 링크가 아님"; return false; }
+    if (tools.ytdlp.empty()) { err = T("yt-dlp 없음 (설정 → 유튜브 도구 설치)"); return false; }
+    if (!ytValidUrl(url)) { err = T("올바른 링크가 아님"); return false; }
     SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
     SetEnvironmentVariableW(L"PYTHONIOENCODING", L"utf-8");
     std::error_code ec; fs::create_directories(cacheDir, ec);
@@ -112,16 +113,16 @@ bool ytDownload(const YtTools& tools, const std::string& url, const std::wstring
     auto grabErr = [&](const std::string& l) { if (l.rfind("ERROR:", 0) == 0) lastErr = l.substr(6); };
 
     // 1) 제목/ID
-    progress("정보 확인", 0.02f);
+    progress(T("정보 확인"), 0.02f);
     std::vector<std::string> lines;
     runProcess(baseArgs(tools) + L" --print \"%(id)s\" --print \"%(title)s\" --print \"%(artists.0,artist,creators.0,creator|-)s\""
                L" --print \"%(track|-)s\" --print \"%(uploader|-)s\" \"" + wide(url) + L"\"",
                [&](const std::string& l) { grabErr(l); if (l.rfind("WARNING", 0) != 0 && l.rfind("ERROR", 0) != 0) lines.push_back(l); }, cancel, code);
-    if (cancel && cancel->load()) { err = "취소됨"; return false; }
-    if (code != 0 || lines.size() < 2) { err = lastErr.empty() ? "영상 정보를 가져오지 못함" : lastErr; return false; }
+    if (cancel && cancel->load()) { err = T("취소됨"); return false; }
+    if (code != 0 || lines.size() < 2) { err = lastErr.empty() ? T("영상 정보를 가져오지 못함") : lastErr; return false; }
     out.id = lines[0]; out.title = lines[1];
     if (lines.size() >= 5) { out.artist = lines[2]; out.track = lines[3]; out.uploader = lines[4]; }
-    for (char c : out.id) if (!isalnum((unsigned char)c) && c != '-' && c != '_') { err = "알 수 없는 영상 ID"; return false; }
+    for (char c : out.id) if (!isalnum((unsigned char)c) && c != '-' && c != '_') { err = T("알 수 없는 영상 ID"); return false; }
     const std::wstring wid = wide(out.id);
 
     auto dl = [&](const std::wstring& fmt, const std::wstring& tag, const char* stage, float p0, float p1) -> std::wstring {
@@ -144,40 +145,40 @@ bool ytDownload(const YtTools& tools, const std::string& url, const std::wstring
         return code == 0 ? findCached(cacheDir, wid + L"." + tag + L".") : std::wstring();
     };
     // 2) 오디오 (m4a 우선: 윈도우 기본 코덱으로 디코딩 가능)
-    const std::wstring a = dl(L"ba[ext=m4a]/ba[acodec^=mp4a]/ba", L"audio", "오디오 받는 중", 0.05f, withVideo ? 0.45f : 1.0f);
-    if (cancel && cancel->load()) { err = "취소됨"; return false; }
-    if (a.empty()) { err = lastErr.empty() ? "오디오를 받지 못함" : lastErr; return false; }
+    const std::wstring a = dl(L"ba[ext=m4a]/ba[acodec^=mp4a]/ba", L"audio", T("오디오 받는 중"), 0.05f, withVideo ? 0.45f : 1.0f);
+    if (cancel && cancel->load()) { err = T("취소됨"); return false; }
+    if (a.empty()) { err = lastErr.empty() ? T("오디오를 받지 못함") : lastErr; return false; }
     out.audioPath = u8(a);
     // 3) 영상 (노래방 모드 배경 '유튜브 영상'일 때만, 소리 없는 영상 트랙 — FFmpeg 로 푸니 코덱은 무엇이든). 실패해도 노래는 됨
     if (withVideo && !(cancel && cancel->load())) {
-        const std::wstring v = dl(L"bv*[vcodec^=avc1][height<=720]/bv*[height<=720]/bv*", L"video", "영상 받는 중", 0.45f, 1.0f);
+        const std::wstring v = dl(L"bv*[vcodec^=avc1][height<=720]/bv*[height<=720]/bv*", L"video", T("영상 받는 중"), 0.45f, 1.0f);
         out.videoPath = u8(v);
     }
-    progress("완료", 1.0f);
+    progress(T("완료"), 1.0f);
     return true;
 }
 
 bool ytInstallTools(const std::wstring& toolsDir, std::function<void(const std::string&)> status, std::string& err) {
     std::error_code ec; fs::create_directories(toolsDir, ec);
     const fs::path d(toolsDir);
-    status("yt-dlp 받는 중…");
+    status(T("yt-dlp 받는 중…"));
     const fs::path ytTmp = d / L"yt-dlp.exe.download";
     HRESULT hr = URLDownloadToFileW(nullptr, L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", ytTmp.c_str(), 0, nullptr);
-    if (FAILED(hr) || fs::file_size(ytTmp, ec) < 1000000) { err = "yt-dlp 다운로드 실패 (인터넷 연결 확인)"; fs::remove(ytTmp, ec); return false; }
+    if (FAILED(hr) || fs::file_size(ytTmp, ec) < 1000000) { err = T("yt-dlp 다운로드 실패 (인터넷 연결 확인)"); fs::remove(ytTmp, ec); return false; }
     fs::rename(ytTmp, d / L"yt-dlp.exe", ec);
     if (ec) { fs::remove(d / L"yt-dlp.exe", ec); fs::rename(ytTmp, d / L"yt-dlp.exe", ec); }
-    status("Deno 받는 중…");
+    status(T("Deno 받는 중…"));
     const fs::path zip = d / L"deno.zip";
     hr = URLDownloadToFileW(nullptr, L"https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip", zip.c_str(), 0, nullptr);
-    if (FAILED(hr)) { err = "Deno 다운로드 실패"; return false; }
-    status("Deno 압축 푸는 중…");
+    if (FAILED(hr)) { err = T("Deno 다운로드 실패"); return false; }
+    status(T("Deno 압축 푸는 중…"));
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
     const std::wstring tar = std::wstring(sys) + L"\\tar.exe";
     DWORD code = 1;
     runProcess(L"\"" + tar + L"\" -xf \"" + zip.wstring() + L"\" -C \"" + d.wstring() + L"\"", [](const std::string&) {}, nullptr, code);
     fs::remove(zip, ec);
-    if (!fs::exists(d / L"deno.exe", ec)) { err = "Deno 압축 해제 실패 (Windows 10 1803 이상 필요)"; return false; }
-    status("설치 완료");
+    if (!fs::exists(d / L"deno.exe", ec)) { err = T("Deno 압축 해제 실패 (Windows 10 1803 이상 필요)"); return false; }
+    status(T("설치 완료"));
     return true;
 }
 
@@ -197,7 +198,7 @@ struct DlProgress : public IBindStatusCallback {
     STDMETHODIMP OnProgress(ULONG done, ULONG total, ULONG, LPCWSTR) override {
         if (total > 0 && status) {
             const ULONG pct = (ULONG)((unsigned long long)done * 100 / total);
-            if (pct != last) { last = pct; char b[160]; snprintf(b, sizeof b, "%s 받는 중… %lu%% (%.1f / %.1f MB)", label.c_str(), pct, done / 1048576.0, total / 1048576.0); status(b); }
+            if (pct != last) { last = pct; char b[256]; snprintf(b, sizeof b, T("%s 받는 중… %lu%% (%.1f / %.1f MB)"), label.c_str(), pct, done / 1048576.0, total / 1048576.0); status(b); }
         }
         return S_OK;
     }
@@ -228,11 +229,11 @@ bool ffInstall(const std::wstring& toolsDir, std::function<void(const std::strin
     std::error_code ec; fs::create_directories(toolsDir, ec);
     const fs::path d(toolsDir);
     const fs::path zip = d / L"ffmpeg.zip", tmp = d / L"ffmpeg_tmp";
-    status("FFmpeg 받는 중…");
+    status(T("FFmpeg 받는 중…"));
     DlProgress cb; cb.status = status;
     HRESULT hr = URLDownloadToFileW(nullptr, L"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", zip.c_str(), 0, &cb);
-    if (FAILED(hr) || fs::file_size(zip, ec) < 5000000) { err = "FFmpeg 다운로드 실패 (인터넷 연결 확인)"; fs::remove(zip, ec); return false; }
-    status("FFmpeg 압축 푸는 중…");
+    if (FAILED(hr) || fs::file_size(zip, ec) < 5000000) { err = T("FFmpeg 다운로드 실패 (인터넷 연결 확인)"); fs::remove(zip, ec); return false; }
+    status(T("FFmpeg 압축 푸는 중…"));
     fs::remove_all(tmp, ec); fs::create_directories(tmp, ec);
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
     const std::wstring tar = std::wstring(sys) + L"\\tar.exe";
@@ -241,13 +242,13 @@ bool ffInstall(const std::wstring& toolsDir, std::function<void(const std::strin
     fs::path found;
     for (auto& e : fs::recursive_directory_iterator(tmp, ec))
         if (e.is_regular_file(ec) && _wcsicmp(e.path().filename().c_str(), L"ffmpeg.exe") == 0) { found = e.path(); break; }
-    if (found.empty()) { err = "FFmpeg 압축 해제 실패 (Windows 10 1803 이상 필요)"; fs::remove(zip, ec); fs::remove_all(tmp, ec); return false; }
+    if (found.empty()) { err = T("FFmpeg 압축 해제 실패 (Windows 10 1803 이상 필요)"); fs::remove(zip, ec); fs::remove_all(tmp, ec); return false; }
     fs::remove(d / L"ffmpeg.exe", ec);
     fs::rename(found, d / L"ffmpeg.exe", ec);
     if (ec) fs::copy_file(found, d / L"ffmpeg.exe", fs::copy_options::overwrite_existing, ec);
     fs::remove(zip, ec); fs::remove_all(tmp, ec);
-    if (!fs::exists(d / L"ffmpeg.exe")) { err = "FFmpeg 설치 실패"; return false; }
-    status("FFmpeg 설치 완료");
+    if (!fs::exists(d / L"ffmpeg.exe")) { err = T("FFmpeg 설치 실패"); return false; }
+    status(T("FFmpeg 설치 완료"));
     return true;
 }
 
@@ -298,13 +299,13 @@ bool ytSubtitles(const YtTools& tools, const std::string& ytId, const std::wstri
 // 유튜브 검색: 제목·가수로 찾아 영상 목록 (ID·제목·채널·길이·조회수)
 bool ytSearch(const YtTools& tools, const std::string& query, int count, std::vector<YtHit>& out, std::string& err, std::atomic<bool>* cancel) {
     out.clear();
-    if (tools.ytdlp.empty()) { err = "yt-dlp 없음 (설정 → 유튜브 도구 설치)"; return false; }
+    if (tools.ytdlp.empty()) { err = T("yt-dlp 없음 (설정 → 유튜브 도구 설치)"); return false; }
     // 명령줄에 안전한 검색어만 (따옴표·제어문자 제거, 끝 역슬래시 제거)
     std::string q;
     for (unsigned char c : query) { if (c == '"' || c < 0x20 || c == 0x7F) q += ' '; else q += (char)c; }
     while (!q.empty() && (q.back() == '\\' || q.back() == ' ')) q.pop_back();
     while (!q.empty() && q.front() == ' ') q.erase(q.begin());
-    if (q.empty()) { err = "검색어를 입력하세요"; return false; }
+    if (q.empty()) { err = T("검색어를 입력하세요"); return false; }
     if (q.size() > 200) q.resize(200);
     SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
     SetEnvironmentVariableW(L"PYTHONIOENCODING", L"utf-8");
@@ -324,8 +325,8 @@ bool ytSearch(const YtTools& tools, const std::string& query, int count, std::ve
         h.dur = std::atof(f[3].c_str()); h.views = std::atoll(f[4].c_str());
         out.push_back(std::move(h));
     }, cancel, code);
-    if (cancel && cancel->load()) { err = "취소됨"; return false; }
-    if (!ran) { err = "yt-dlp 를 실행하지 못함"; return false; }
+    if (cancel && cancel->load()) { err = T("취소됨"); return false; }
+    if (!ran) { err = T("yt-dlp 를 실행하지 못함"); return false; }
     if (out.empty() && !lastErr.empty()) { err = lastErr; return false; }
     return true;
 }

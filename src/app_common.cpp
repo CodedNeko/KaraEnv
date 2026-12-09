@@ -1,4 +1,5 @@
 // app_common.cpp — 플랫폼 독립 동작: 프리셋, 설정 파일, 탭 템포, 알림
+#include "i18n.h"
 #include "app.h"
 #include "platform.h"
 
@@ -86,7 +87,7 @@ void act::builtinPreset(int i) {
     if (i < 0 || i >= builtinPresetCount()) return;
     kBuiltins[i].apply(g.p);
     g.currentPreset = kBuiltins[i].name;
-    g.notify(std::string("프리셋: ") + kBuiltins[i].name);
+    g.notify(std::string(T("프리셋: ")) + T(kBuiltins[i].name));
 }
 
 // ------------------------------------------------------------------ 사용자 프리셋 (presets/이름.ini)
@@ -105,21 +106,21 @@ void refreshPresetList() {
     std::sort(g.userPresets.begin(), g.userPresets.end());
 }
 void act::savePreset(const std::string& name) {
-    if (!validName(name)) { g.notify("프리셋 이름에 \\ / : * ? \" < > | 는 쓸 수 없어요"); return; }
-    if (writeFile(presetPath(name), serialize(g.p, 1))) { g.currentPreset = name; g.notify("저장됨: " + name); }
-    else g.notify("프리셋을 저장하지 못했어요");
+    if (!validName(name)) { g.notify(T("프리셋 이름에 \\ / : * ? \" < > | 는 쓸 수 없어요")); return; }
+    if (writeFile(presetPath(name), serialize(g.p, 1))) { g.currentPreset = name; g.notify(T("저장됨: ") + name); }
+    else g.notify(T("프리셋을 저장하지 못했어요"));
     refreshPresetList();
 }
 void act::loadPreset(const std::string& name) {
     auto kv = readKV(presetPath(name));
-    if (kv.empty()) { g.notify("프리셋을 읽지 못했어요"); return; }
+    if (kv.empty()) { g.notify(T("프리셋을 읽지 못했어요")); return; }
     applyKV(g.p, kv, 1);
-    g.currentPreset = name; g.notify("불러옴: " + name);
+    g.currentPreset = name; g.notify(T("불러옴: ") + name);
 }
 void act::deletePreset(const std::string& name) {
     std::error_code ec; fs::remove(presetPath(name), ec);
     if (g.currentPreset == name) g.currentPreset.clear();
-    refreshPresetList(); g.notify("삭제됨: " + name);
+    refreshPresetList(); g.notify(T("삭제됨: ") + name);
 }
 
 // ------------------------------------------------------------------ 앱 설정 (KaraEnv.ini)
@@ -130,7 +131,7 @@ DeviceChoice loadSettings() {
     if (kv.empty()) return d;
     applyKV(g.p, kv, 3);
     d.in = kv["inDevice"]; d.out = kv["outDevice"]; d.out2 = kv["out2Device"];
-    g.wantExclusive = false;   // 켤 때마다 공유 모드 · VOICE EFFECT APPLY 꺼짐 (저장하지 않음)
+    g.wantExclusive = false;   // 켤 때마다 공유 모드 · VOCAL EFFECT 꺼짐 (저장하지 않음)
     g.karaoke = false;
     g.autoNext = kv.count("autoNext") ? kv["autoNext"] == "1" : true;
     g.autoRecord = kv["autoRecord"] == "1";
@@ -149,6 +150,7 @@ DeviceChoice loadSettings() {
     if (kv.count("tjBgDim")) g.tj.bgDim = std::clamp((float)std::atof(kv["tjBgDim"].c_str()), 0.0f, 0.85f);
     if (kv.count("tjLyricsBig")) g.tj.bigLyrics = std::clamp((float)std::atof(kv["tjLyricsBig"].c_str()), 1.0f, 1.5f);
     if (kv.count("uiScale")) g.uiScale = std::clamp((float)std::atof(kv["uiScale"].c_str()), 0.8f, 2.0f);
+    if (kv.count("lang")) { g.lang = langFromCode(kv["lang"]); i18nSetLang(g.lang); }
     if (kv.count("theme")) g.theme = std::clamp(std::atoi(kv["theme"].c_str()), 0, 2);
     if (kv.count("lyricsIntro")) g.lyrics.introOn = kv["lyricsIntro"] == "1";
     if (kv.count("lyricsAutoOnline")) g.lyrics.autoOnline = kv["lyricsAutoOnline"] == "1";
@@ -185,7 +187,7 @@ void saveSettings() {
     s += std::string("exclusive=") + (g.wantExclusive ? "1" : "0") + "\n";
     s += std::string("autoNext=") + (g.autoNext ? "1" : "0") + "\n";
     s += std::string("autoRecord=") + (g.autoRecord ? "1" : "0") + "\n";
-    s += "lyricsStyle=" + std::to_string(g.lyrics.style) + "\nlyricsRuby=" + (g.lyrics.rubyOn ? "1" : "0") + "\nlyricsFuri=" + (g.lyrics.furiOn ? "1" : "0") + "\npitchGraph=" + (g.pitchGraphOn ? "1" : "0") + "\ntjLiveScore=" + (g.tj.liveScore ? "1" : "0") + "\ntjLyrics=" + (g.tj.lyricsOn ? "1" : "0") + "\nkVideo=" + (g.kVideo ? "1" : "0") + "\nkLyrics=" + (g.kLyrics ? "1" : "0") + "\ntjLyricsBig=" + std::to_string(g.tj.bigLyrics) + "\ntjBg2=" + std::to_string(g.tj.bg) + "\ntjBgImage=" + g.tj.bgImage + "\ntjBgVideo=" + g.tj.bgVideo + "\ntjBgDim=" + std::to_string(g.tj.bgDim) + "\nuiScale=" + std::to_string(g.uiScale) + "\ntheme=" + std::to_string(g.theme) + "\nlyricsIntro=" + (g.lyrics.introOn ? "1" : "0") + "\nlyricsAutoOnline=" + (g.lyrics.autoOnline ? "1" : "0") + "\nupdateCheck=" + (g.upd.autoCheck ? "1" : "0") + "\nupdateSkip=" + g.upd.skipped +
+    s += "lyricsStyle=" + std::to_string(g.lyrics.style) + "\nlyricsRuby=" + (g.lyrics.rubyOn ? "1" : "0") + "\nlyricsFuri=" + (g.lyrics.furiOn ? "1" : "0") + "\npitchGraph=" + (g.pitchGraphOn ? "1" : "0") + "\ntjLiveScore=" + (g.tj.liveScore ? "1" : "0") + "\ntjLyrics=" + (g.tj.lyricsOn ? "1" : "0") + "\nkVideo=" + (g.kVideo ? "1" : "0") + "\nkLyrics=" + (g.kLyrics ? "1" : "0") + "\ntjLyricsBig=" + std::to_string(g.tj.bigLyrics) + "\ntjBg2=" + std::to_string(g.tj.bg) + "\ntjBgImage=" + g.tj.bgImage + "\ntjBgVideo=" + g.tj.bgVideo + "\ntjBgDim=" + std::to_string(g.tj.bgDim) + "\nuiScale=" + std::to_string(g.uiScale) + "\ntheme=" + std::to_string(g.theme) + "\nlang=" + langCode(g.lang) + "\nlyricsIntro=" + (g.lyrics.introOn ? "1" : "0") + "\nlyricsAutoOnline=" + (g.lyrics.autoOnline ? "1" : "0") + "\nupdateCheck=" + (g.upd.autoCheck ? "1" : "0") + "\nupdateSkip=" + g.upd.skipped +
          "\nlyricsScale=" + std::to_string(g.lyrics.scale) + "\nlyricsCustom=" + (g.lyrics.customColors ? "1" : "0") + "\n";
     { char b[80]; snprintf(b, sizeof b, "lyricsColors=%08x,%08x,%08x,%08x\n", g.lyrics.colors[0], g.lyrics.colors[1], g.lyrics.colors[2], g.lyrics.colors[3]); s += b; }
     s += "preset=" + g.currentPreset + "\n";

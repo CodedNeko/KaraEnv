@@ -1,6 +1,7 @@
 // media.cpp — Media Foundation 디코딩
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "../i18n.h"
 #include "media.h"
 
 #include <windows.h>
@@ -23,25 +24,25 @@ static bool mfDecode(const std::wstring& path, std::vector<float>& inter, uint32
                      std::atomic<bool>* cancel) {
     IMFSourceReader* rd = nullptr; IMFMediaType* mt = nullptr; IMFMediaType* cur = nullptr;
     HRESULT hr = MFCreateSourceReaderFromURL(path.c_str(), nullptr, &rd);
-    if (FAILED(hr)) { err = "파일을 열 수 없음"; return false; }
+    if (FAILED(hr)) { err = T("파일을 열 수 없음"); return false; }
     rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
     hr = rd->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
-    if (FAILED(hr)) { err = "오디오 트랙이 없음"; SafeRelease(rd); return false; }
+    if (FAILED(hr)) { err = T("오디오 트랙이 없음"); SafeRelease(rd); return false; }
     MFCreateMediaType(&mt);
     mt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
     mt->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
     hr = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, mt);
     SafeRelease(mt);
-    if (FAILED(hr)) { err = "지원하지 않는 오디오 코덱"; SafeRelease(rd); return false; }
+    if (FAILED(hr)) { err = T("지원하지 않는 오디오 코덱"); SafeRelease(rd); return false; }
     rd->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, &cur);
     UINT32 c = 0, r = 0;
     cur->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &c); cur->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &r);
     SafeRelease(cur);
-    if (!c || !r) { err = "오디오 형식 정보 없음"; SafeRelease(rd); return false; }
+    if (!c || !r) { err = T("오디오 형식 정보 없음"); SafeRelease(rd); return false; }
     ch = c; rate = r;
     inter.clear();
     for (;;) {
-        if (cancel && cancel->load()) { SafeRelease(rd); err = "취소됨"; return false; }
+        if (cancel && cancel->load()) { SafeRelease(rd); err = T("취소됨"); return false; }
         DWORD flags = 0; IMFSample* s = nullptr;
         hr = rd->ReadSample((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, nullptr, &s);
         if (FAILED(hr)) break;
@@ -61,7 +62,7 @@ static bool mfDecode(const std::wstring& path, std::vector<float>& inter, uint32
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
     }
     SafeRelease(rd);
-    if (inter.empty()) { err = "오디오를 읽지 못함"; return false; }
+    if (inter.empty()) { err = T("오디오를 읽지 못함"); return false; }
     return true;
 }
 

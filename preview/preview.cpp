@@ -86,6 +86,7 @@ extern float gTjBigLift;
 int main(int argc, char** argv) {
     const int W = argc > 1 ? atoi(argv[1]) : 1440, H = argc > 2 ? atoi(argv[2]) : 900;
     std::filesystem::create_directories("/tmp/karaprev/presets");
+    if (getenv("PREVIEW_LANG")) g.lang = atoi(getenv("PREVIEW_LANG"));   // 화면 언어 미리보기
     glfwInit();
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* win = glfwCreateWindow(W, H, "KaraEnv preview", nullptr, nullptr);
@@ -93,15 +94,19 @@ int main(int argc, char** argv) {
     ImGui::CreateContext();
     ImGui::GetIO().ConfigErrorRecoveryEnableAssert = true;   // 짝이 안 맞는 Push/Pop 등을 바로 잡아냄
     ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
-    ImFontConfig cfg; cfg.FontNo = 1;  // Noto Sans CJK KR
-    ImFont* reg = io.Fonts->AddFontFromFileTTF("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 15.0f, &cfg);
-    ImFont* bold = io.Fonts->AddFontFromFileTTF("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 15.0f, &cfg);
-    if (!bold) bold = reg;
-    ImFontConfig jcfg; jcfg.FontNo = 0;  // Noto Sans CJK JP
-    ImFont* jp = io.Fonts->AddFontFromFileTTF("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 15.0f, &jcfg);
+    static std::vector<char> fdat[2];
+    GuiFonts gf;
+    for (int w = 0; w < 2; ++w) {
+        std::ifstream fi(w ? "../fonts/NotoSansCJK-Bold.ttc" : "../fonts/NotoSansCJK-Regular.ttc", std::ios::binary);
+        fdat[w].assign(std::istreambuf_iterator<char>(fi), std::istreambuf_iterator<char>());
+        for (int face = 0; face < 4; ++face) {
+            ImFontConfig c; c.FontNo = face; c.FontDataOwnedByAtlas = false;
+            gf.face[w][face] = io.Fonts->AddFontFromMemoryTTF(fdat[w].data(), (int)fdat[w].size(), 15.0f, &c);
+        }
+    }
     ImGui_ImplGlfw_InitForOpenGL(win, true);
     ImGui_ImplOpenGL3_Init("#version 130");
-    guiSetup(reg, bold, jp, 1.0f);
+    guiSetup(gf, 1.0f);
 
     // ---------- 가짜 상태
     static kara::VoiceEngine ve; ve.prepare(48000, g.p); g.voice = &ve;
@@ -167,7 +172,7 @@ int main(int argc, char** argv) {
         return L;
     };
     const char* names[] = {"karaoke", "vocal", "space", "pitch", "record", "presets", "settings", "karaoke_video", "karaoke_empty", "lyrics_overlay", "lyrics_search", "lyrics_countdown",
-                           "jp_tj", "jp_ky", "jp_modern", "jp_tj_overlay", "jp_intro", "jp_video_bg", "settings_lyrics", "tj_card", "tj_play", "tj_play_jp", "tj_novideo_gap", "tj_idle", "tj_final", "lyrics_editor", "lyrics_editor_tj", "jp_nograph", "tj_play_jp_big", "yt_search", "yt_search_busy", "light_karaoke", "light_editor", "light_settings", "light_vocal", "k_sync", "merge_en", "export", "jp_english", "tj_noscore", "big_jp_100", "big_jp_120", "big_jp_135", "big_jp_150", "big_kr_120", "big_kr_135", "big_kr_150", "big_kr_100", "tj_seek_hover", "lift_kr_0", "lift_kr_4", "lift_kr_7", "lift_kr_10", "lift_jp_0", "lift_jp_4", "lift_jp_7", "lift_jp_10", "tj_size_pill", "tj_size_100", "settings_scrolled", "drop_audio", "drop_lyrics", "tj_small_notice", "meta_queue", "meta_popup", "meta_thumbsearch", "settings_video", "tj_videoonly", "ui_125", "settings_screen", "tj_bg1", "tj_bg2", "tj_bg3", "tj_bg_photo", "furi_pick", "tj_bg4", "tj_bg5", "tj_bg6", "tj_bg7", "tj_bar_hidden", "settings_bg_wide", "settings_bg_narrow", "settings_bg_ffneed", "settings_bg_ffok", "tj_bg_vidwait", "jp_en_overlap", "tj_en_overlap", "karaoke_video_on", "karaoke_video_ff", "karaoke_nolyrics", "tj_nolyrics", "jp_en_overlap_modern", "karaoke_mode_off", "karaoke_mode_on", "help", "help_jump", "help_search", "help_125", "guide_before", "guide_after", "guide_midsong", "tj_guide_before", "guide_done", "tj_gap_big", "tj_gap_100", "tj_gap_score", "tj_gap_jp", "tj_fade_a", "tj_fade_b", "tj_fade_c", "intro_fade_a", "intro_fade_b", "pitch_overflow", "tj_quick", "normal_quick", "pron_enter", "queue_mv", "tj_mv", "update_settings", "update_popup", "update_downloading"};
+                           "jp_tj", "jp_ky", "jp_modern", "jp_tj_overlay", "jp_intro", "jp_video_bg", "settings_lyrics", "tj_card", "tj_play", "tj_play_jp", "tj_novideo_gap", "tj_idle", "tj_final", "lyrics_editor", "lyrics_editor_tj", "jp_nograph", "tj_play_jp_big", "yt_search", "yt_search_busy", "light_karaoke", "light_editor", "light_settings", "light_vocal", "k_sync", "merge_en", "export", "jp_english", "tj_noscore", "big_jp_100", "big_jp_120", "big_jp_135", "big_jp_150", "big_kr_120", "big_kr_135", "big_kr_150", "big_kr_100", "tj_seek_hover", "lift_kr_0", "lift_kr_4", "lift_kr_7", "lift_kr_10", "lift_jp_0", "lift_jp_4", "lift_jp_7", "lift_jp_10", "tj_size_pill", "tj_size_100", "settings_scrolled", "drop_audio", "drop_lyrics", "tj_small_notice", "meta_queue", "meta_popup", "meta_thumbsearch", "settings_video", "tj_videoonly", "ui_125", "settings_screen", "tj_bg1", "tj_bg2", "tj_bg3", "tj_bg_photo", "furi_pick", "tj_bg4", "tj_bg5", "tj_bg6", "tj_bg7", "tj_bar_hidden", "settings_bg_wide", "settings_bg_narrow", "settings_bg_ffneed", "settings_bg_ffok", "tj_bg_vidwait", "jp_en_overlap", "tj_en_overlap", "karaoke_video_on", "karaoke_video_ff", "karaoke_nolyrics", "tj_nolyrics", "jp_en_overlap_modern", "karaoke_mode_off", "karaoke_mode_on", "help", "help_jump", "help_search", "help_125", "guide_before", "guide_after", "guide_midsong", "tj_guide_before", "guide_done", "tj_gap_big", "tj_gap_100", "tj_gap_score", "tj_gap_jp", "tj_fade_a", "tj_fade_b", "tj_fade_c", "intro_fade_a", "intro_fade_b", "pitch_overflow", "tj_quick", "normal_quick", "pron_enter", "queue_mv", "tj_mv", "update_settings", "update_popup", "update_downloading", "light_guide_before", "light_guide_after", "zh_hans_lyrics", "zh_hant_lyrics", "zh_hant_tj"};
     GLuint thumb; glGenTextures(1, &thumb); glBindTexture(GL_TEXTURE_2D, thumb);
     { const int TW = 256; std::vector<unsigned char> img(TW * TW * 4);
       for (int y = 0; y < TW; ++y) for (int x = 0; x < TW; ++x) { unsigned char* p = &img[(y * TW + x) * 4];
@@ -181,7 +186,8 @@ int main(int argc, char** argv) {
         L->trackName = "밤의 정류장"; L->artistName = "샘플 가수";
         return L;
     };
-    for (int page = argc > 3 ? atoi(argv[3]) : 0; page < 121; ++page) {
+    const int endPage = argc > 4 ? atoi(argv[4]) : 126;
+    for (int page = argc > 3 ? atoi(argv[3]) : 0; page < endPage; ++page) {
         if (page >= 12) {
             g.lyrics.showSearch = false; g.lyrics.data = jpLyrics(); g.lyrics.offset = 0; g.lyrics.approx = false;
             g.lyrics.status = "LRCLIB 단어 싱크 · 한글 독음";
@@ -289,9 +295,9 @@ int main(int argc, char** argv) {
             }
         if (page == 39) { guiCloseLyricsEditor(); g.theme = 0; g.tj.on = true; g.lyrics.data = jpLyrics(); g.lyrics.offset = 0; g.song.posSec = 63.0; g.lyrics.scale = 1.0f; g.song.queueId = 9; }
         if (page == 28) { gTime += 10; g.pitchGraphOn = true; g.tj.on = true; g.lyrics.data = jpLyrics(); g.lyrics.offset = 0; g.song.posSec = 63.0; g.lyrics.scale = 1.4f; g.song.queueId = 9; }
-        if ((page >= 70 && page < 74) || page >= 75) { g.tj.on = true; g.tj.liveScore = false; g.tj.bigLyrics = 1.5f; g.theme = 0; guiCloseLyricsEditor(); g.toast.clear(); g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.uiScale = 1.0f; guiSetup(reg, bold, jp, 1.0f);
+        if ((page >= 70 && page < 74) || page >= 75) { g.tj.on = true; g.tj.liveScore = false; g.tj.bigLyrics = 1.5f; g.theme = 0; guiCloseLyricsEditor(); g.toast.clear(); g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.uiScale = 1.0f; guiSetup(gf, 1.0f);
             g.tj.bg = page == 79 ? 5 : page >= 75 ? page - 71 : page - 69; g.st.outPk = 0.45f; g.song.playing = true; if (page == 73) { g.tj.bg = 8; g.bgImg.tex = (uint64_t)tex; g.bgImg.w = 1280; g.bgImg.h = 720; } }
-        if (page >= 68 && page < 70) { g.tj.on = false; g.theme = 0; guiCloseLyricsEditor(); g.drop = App::DropUI(); g.toast.clear(); g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.uiScale = page == 68 ? 1.25f : 1.0f; guiSetup(reg, bold, jp, g.uiScale); }
+        if (page >= 68 && page < 70) { g.tj.on = false; g.theme = 0; guiCloseLyricsEditor(); g.drop = App::DropUI(); g.toast.clear(); g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.uiScale = page == 68 ? 1.25f : 1.0f; guiSetup(gf, g.uiScale); }
         guiSetPage(page >= 7 ? 0 : page);
         if (page >= 63 && page < 66) {
             g.drop = App::DropUI(); guiCloseLyricsEditor(); g.theme = 0; g.tj.on = false;
@@ -323,10 +329,10 @@ int main(int argc, char** argv) {
             if (page == 60) g.drop.nAudio = 3; else g.drop.nLyrics = 1;
         }
         if (page == 6 || page == 18 || page == 33 || page == 59 || page == 66 || page == 69 || (page >= 80 && page < 84)) guiSetPage(6);
-        if (page >= 80) { g.tj.on = false; g.theme = 0; g.tj.bg = 7; guiSetup(reg, bold, jp, page == 80 ? 0.62f : 1.3f); }
-        if (page == 82) { g.tj.bg = 10; g.ffmpegFound = false; g.ffBusy = true; g.ffMsg = "FFmpeg 받는 중… 42% (61 / 145 MB)"; g.bgVid.status = "FFmpeg가 필요해요 (설정 → TJ 모드 배경에서 설치)"; guiSetup(reg, bold, jp, 1.0f); }
-        if (page == 83) { g.tj.bg = 9; g.ffmpegFound = true; g.ffBusy = false; g.tj.bgVideo = "C:/Users/me/Videos/여름 바다 드론 영상 4K 최종본.mp4"; g.bgVid.status = "TJ 모드에 들어가면 재생돼요"; guiSetup(reg, bold, jp, 1.0f); }
-        if (page == 84) { guiSetup(reg, bold, jp, 1.0f); guiSetPage(0); g.tj.on = true; g.tj.liveScore = false; g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.lyrics.offset = 0; g.toast.clear(); g.tj.bg = 10; g.bgVid.tex = 0; g.bgVid.status = "이 곡의 영상을 받는 중… 63%"; }
+        if (page >= 80) { g.tj.on = false; g.theme = 0; g.tj.bg = 7; guiSetup(gf, page == 80 ? 0.62f : 1.3f); }
+        if (page == 82) { g.tj.bg = 10; g.ffmpegFound = false; g.ffBusy = true; g.ffMsg = "FFmpeg 받는 중… 42% (61 / 145 MB)"; g.bgVid.status = "FFmpeg가 필요해요 (설정 → TJ 모드 배경에서 설치)"; guiSetup(gf, 1.0f); }
+        if (page == 83) { g.tj.bg = 9; g.ffmpegFound = true; g.ffBusy = false; g.tj.bgVideo = "C:/Users/me/Videos/여름 바다 드론 영상 4K 최종본.mp4"; g.bgVid.status = "TJ 모드에 들어가면 재생돼요"; guiSetup(gf, 1.0f); }
+        if (page == 84) { guiSetup(gf, 1.0f); guiSetPage(0); g.tj.on = true; g.tj.liveScore = false; g.lyrics.data = krLyrics(); g.song.posSec = 26.0; g.lyrics.offset = 0; g.toast.clear(); g.tj.bg = 10; g.bgVid.tex = 0; g.bgVid.status = "이 곡의 영상을 받는 중… 63%"; }
         if (page == 115) {
             g.tj.on = false; guiSetPage(0); g.theme = 0; g.song.posSec = 10.5; g.lyrics.guide = App::LyricsUI::SyncGuide();
             auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:10.00]summer rain 響いて\n[00:16.00]Hold On Tight\n", 253));
@@ -339,7 +345,7 @@ int main(int argc, char** argv) {
             g.songMV = true; g.bgVid = App::BgTex(); g.bgVid.tex = (uint64_t)tex; g.bgVid.w = 1280; g.bgVid.h = 720; g.tj.bg = 0; g.tj.liveScore = false;
         }
         if (page == 59) { g.tj.on = false; g.theme = 0; }
-        if (page >= 118) {
+        if (page >= 118 && page <= 120) {
             guiCloseLyricsEditor(); g.tj.on = false; g.theme = 0; g.songMV = false; g.bgVid = App::BgTex(); g.toast.clear();
             g.upd.state = page == 120 ? App::UpdateUI::Downloading : App::UpdateUI::Available; g.upd.latest = "2.40.0"; g.upd.sizeMB = 31.4;
             g.upd.msg = page == 120 ? "KaraEnv 2.40.0 받는 중… 42% (13 / 31 MB)" : "새 버전 2.40.0이 나왔어요";
@@ -348,7 +354,7 @@ int main(int argc, char** argv) {
             guiSetPage(page == 118 ? 6 : 0);
         }
         if (page >= 85 && page < 116) {
-            guiSetup(reg, bold, jp, 1.0f); guiSetPage(0); g.theme = 0; g.toast.clear(); g.tj.bg = 0; g.bgVid = App::BgTex();
+            guiSetup(gf, 1.0f); guiSetPage(0); g.theme = 0; g.toast.clear(); g.tj.bg = 0; g.bgVid = App::BgTex();
             g.tj.on = page == 86 || page == 90; g.tj.liveScore = false; g.tj.bigLyrics = 1.5f; g.pitchGraphOn = page != 87;
             g.kVideo = page == 87 || page == 88; g.kLyrics = page != 89; g.tj.lyricsOn = page != 90; g.ffmpegFound = page != 88; g.ffBusy = false; g.ffMsg.clear();
             g.lyrics.style = page == 91 ? 2 : 0; g.lyrics.offset = 0;
@@ -361,10 +367,29 @@ int main(int argc, char** argv) {
             g.tj.on = false; g.kVideo = false; g.kLyrics = true; g.pitchGraphOn = true; g.lyrics.style = 0;
             g.karaoke = page != 92;
             if (page >= 94) guiSetPage(7);
-            if (page == 97) { g.uiScale = 1.25f; guiSetup(reg, bold, jp, 1.25f); }
+            if (page == 97) { g.uiScale = 1.25f; guiSetup(gf, 1.25f); }
+        }
+        if (page >= 121) {
+            guiSetup(gf, 1.0f); g.uiScale = 1.0f; guiSetPage(0); guiHelpTest(-1, ""); g.upd = App::UpdateUI();
+            g.tj.on = false; g.lyrics.offset = 0; g.toast.clear(); g.lyrics.busy = false; g.lyrics.introOn = false;
+            auto& Gd = g.lyrics.guide; Gd = App::LyricsUI::SyncGuide();
+            if (page <= 122) {
+                g.theme = 1;
+                auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:21.40]夜空がまだ隠し持った 名前のない約束\n[00:27.00]Hold On Tight\n[00:30.00]光の中へ 走り出す\n", 253));
+                kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
+                g.lyrics.data = L;
+                Gd.active = true; Gd.firstT = 21.4; Gd.firstText = "夜空がまだ隠し持った 名前のない約束"; Gd.fromStart = true;
+                g.song.posSec = page == 121 ? 9.2 : 24.0;
+            } else {
+                g.theme = 0; g.tj.on = page == 125; g.tj.bg = 2; g.tj.liveScore = false; g.tj.bigLyrics = 1.5f;
+                const char* lrc = page == 123 ? "[00:10.00]夜晚的风轻轻吹过 我们的约定还在\n[00:16.00]让我们一起唱下去 直到天亮\n[00:22.00]这首歌献给你 听见了吗\n"
+                                              : "[00:10.00]夜晚的風輕輕吹過 我們的約定還在\n[00:16.00]讓我們一起唱下去 直到天亮\n[00:22.00]這首歌獻給你 聽見了嗎\n";
+                g.lyrics.data = std::make_shared<kara::Lyrics>(kara::parseLRC(lrc, 200));
+                g.song.posSec = 17.5;
+            }
         }
         if (page >= 98 && page < 115) {
-            guiSetup(reg, bold, jp, 1.0f); g.uiScale = 1.0f; guiSetPage(0); guiHelpTest(-1, "");
+            guiSetup(gf, 1.0f); g.uiScale = 1.0f; guiSetPage(0); guiHelpTest(-1, "");
             g.tj.on = page == 101; g.lyrics.offset = 0; g.toast.clear(); g.lyrics.busy = false;
             auto L = std::make_shared<kara::Lyrics>(kara::parseLRC("[00:21.40]夜空がまだ隠し持った 名前のない約束\n[00:27.00]Hold On Tight\n[00:30.00]光の中へ 走り出す\n[00:36.00]Hold On Tight\n", 253));
             kara::buildRuby(*L, [](const std::string& t, std::vector<kara::JpToken>& o) { return kara::mecabAnalyze(t, o); });
@@ -437,7 +462,7 @@ int main(int argc, char** argv) {
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         std::vector<unsigned char> flip(W * H * 4);
         for (int y = 0; y < H; ++y) memcpy(&flip[y * W * 4], &px[(H - 1 - y) * W * 4], W * 4);
-        char path[256]; snprintf(path, sizeof path, "/tmp/karaprev/%d_%s.png", page, names[page]);
+        char path[256]; snprintf(path, sizeof path, "/tmp/karaprev/%s%d_%s.png", getenv("PREVIEW_LANG") ? (std::string("L") + getenv("PREVIEW_LANG") + "_").c_str() : "", page, names[page]);
         stbi_write_png(path, W, H, 4, flip.data(), W * 4);
         printf("%s\n", path);
     }

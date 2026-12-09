@@ -5,3 +5,5 @@
 dic/ipadic/*.bin binary
 dic/ipadic/*.dic binary
 *.ico binary
+*.ttc binary
+*.ttf binary

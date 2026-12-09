@@ -2,7 +2,9 @@
 #pragma once
 #include <string>
 struct ImFont;
-void guiSetup(ImFont* regular, ImFont* bold, ImFont* japanese, float dpiScale);
+// 글꼴: face[굵기 0 보통/1 굵게][글자 체계 0 일본어 · 1 한국어 · 2 중국어 간체 · 3 중국어 번체]
+struct GuiFonts { ImFont* face[2][4] = {}; };
+void guiSetup(const GuiFonts& fonts, float dpiScale);
 void guiDraw();
 void guiSetPage(int page);
 void guiHelpTest(int jump, const char* query);   // 미리보기용

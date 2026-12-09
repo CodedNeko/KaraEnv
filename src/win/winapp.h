@@ -12,6 +12,8 @@ YtTools currentTools();
 std::wstring cacheDirW();
 std::string u8FromW(const std::wstring& w);
 std::wstring wFromU8(const std::string& s);
+// 파일 열기 창의 형식 목록: "설명\0패턴\0모든 파일\0*.*\0\0" (설명은 화면 언어로)
+std::wstring fileFilter(const char* koLabel, const wchar_t* pattern);
 #include <cstdint>
 #include <vector>
 void setThumbTexture(const std::vector<uint8_t>& bgra, int w, int h);   // UI 스레드: 썸네일 텍스처 교체

@@ -5,16 +5,18 @@
 
 (음정 측정 및 채점 시스템은 겉만 구현한 것이니 없는 기능이라 생각하고 사용해주세요.)
 
+**지원 언어:** 한국어(기본) · English · 日本語 · 简体中文 · 繁體中文 — 설정 → **언어**에서 바꿀 수 있어요.
+
 [다운로드](../../releases/latest) · [개인정보 처리 안내](PRIVACY.md) · [Code signing policy](CODE_SIGNING_POLICY.md) · [라이선스](LICENSE) · [오픈소스 고지](THIRD_PARTY_NOTICES.md)
 
-> **English** — KaraEnv is a free, open-source (MIT) karaoke app for Windows 10/11. It adds low-latency vocal effects (EQ, compressor, de-esser, feedback suppression, pitch shift, auto-tune, harmony, echo, reverb) to your microphone, plays backing tracks from local files or YouTube links with key and tempo control, shows synced karaoke lyrics (with furigana and Korean readings for Japanese songs), records your singing and has a full-screen karaoke mode. Download the ZIP from [Releases](../../releases/latest), extract it and run `KaraEnv.exe`; from 2.39 on it updates itself from the latest GitHub release (SHA-256 checked, can be turned off).
+> **English** — KaraEnv is a free, open-source (MIT) karaoke app for Windows 10/11. It adds low-latency vocal effects (EQ, compressor, de-esser, feedback suppression, pitch shift, auto-tune, harmony, echo, reverb) to your microphone, plays backing tracks from local files or YouTube links with key and tempo control, shows synced karaoke lyrics (with furigana and Korean readings for Japanese songs), records your singing and has a full-screen karaoke mode. The interface is available in Korean (default), English, Japanese, Simplified Chinese and Traditional Chinese (Settings → Language), and Chinese lyrics are drawn with a dedicated Simplified/Traditional Chinese font. Download the ZIP from [Releases](../../releases/latest), extract it and run `KaraEnv.exe`; from 2.39 on it updates itself from the latest GitHub release (SHA-256 checked, can be turned off).
 
 ## 시작하기
 
 1. [릴리스](../../releases/latest)에서 `KaraEnv-<버전>-win64.zip`을 받아 문서나 바탕 화면 같은 곳에 압축을 풉니다. (Program Files 안에서는 설정이 저장되지 않아요.)
 2. 유선 헤드폰을 꽂고 `KaraEnv.exe`를 실행합니다. SmartScreen 경고가 뜨면 **추가 정보 → 실행**을 누르세요.
 3. **설정**에서 마이크와 출력 장치를 고르고 **적용**을 누릅니다.
-4. 왼쪽 아래 **VOICE EFFECT APPLY**(`K`)를 켜면 내 목소리에 효과가 걸려서 나옵니다. 꺼 두면 마이크를 아예 열지 않고 반주만 틀어요.
+4. 왼쪽 아래 **VOCAL EFFECT**(`K`)를 켜면 내 목소리에 효과가 걸려서 나옵니다. 꺼 두면 마이크를 아예 열지 않고 반주만 틀어요.
 5. **노래방** 페이지 오른쪽 예약 목록에 유튜브 링크를 붙여 넣거나, 제목으로 검색하거나, 음악 파일을 끌어다 놓으면 됩니다.
 
 유튜브 기능은 yt-dlp와 Deno가 필요해서, 처음 유튜브를 쓸 때 공식 GitHub 릴리스에서 자동으로 받아 옵니다(설정 → 유튜브 도구에서 직접 받거나 업데이트할 수도 있어요). 뮤직 비디오 배경을 쓰려면 같은 방식으로 FFmpeg를 받습니다. 이 세 가지는 KaraEnv 압축 파일에 들어 있지 않습니다.
@@ -38,13 +40,14 @@
 - **가사 편집기** — 줄 시각, 단어·글자 단위 싱크, 후리가나 추천, LRC·SRT·ASS로 내보내기.
 - **노래방 모드**(`F11`) — 반주기처럼 전체 화면. 배경 11가지(직접 고른 사진·동영상, 곡의 뮤직 비디오 포함).
 - **녹음** — 반주+목소리, 목소리만 따로 WAV로 저장.
+- **다국어** — 메뉴·버튼·도움말을 한국어 · 영어 · 일본어 · 중국어 간체 · 중국어 번체로 볼 수 있어요. 가사는 언어에 맞는 글꼴로 그립니다: 일본어 가사는 일본어 글꼴, 중국어 가사는 간체·번체를 가려 중국어 글꼴.
 - **그 밖에** — 프리셋, 두 번째 출력(스피커·방송용), 다크/라이트 테마, 화면 크기 90~200%.
 
 ## 자주 쓰는 단축키
 
 | 키 | 기능 | 키 | 기능 |
 |---|---|---|---|
-| `K` | VOICE EFFECT APPLY | `F11` | 노래방 모드 |
+| `K` | VOCAL EFFECT | `F11` | 노래방 모드 |
 | `Space` | 재생 / 일시정지 | `J` | 간주 점프 |
 | `T` | 탭 싱크 | `[` `]` | 가사 싱크 ∓0.1초 |
 | `L` | 가사 보이기 / 숨기기 | `E` | 가사 편집 |
@@ -83,7 +86,11 @@ KaraEnv는 [MIT 라이선스](LICENSE)로 공개합니다. Copyright (c) 2026 Co
 | MeCab 0.996 | BSD (GPL·LGPL·BSD 중 선택) | 프로그램에 포함 |
 | IPADIC 2.7.0 | IPADIC 라이선스 | 배포 파일에 포함 (`dic/ipadic`) |
 | KANJIDIC2 에서 만든 한자 읽기표 | CC BY-SA 4.0 | 배포 파일에 포함 (`dic/kanji_readings.tsv`) |
+| Noto Sans CJK 2.004 (한·중·일 글꼴) | SIL Open Font License 1.1 | 배포 파일에 포함 (`fonts/`) |
+| OpenCC 에서 뽑은 간체·번체 글자 표 | Apache License 2.0 | 프로그램에 포함 (중국어 가사 글꼴 고르기) |
 | yt-dlp, Deno, FFmpeg | yt-dlp exe·FFmpeg는 GPLv3+, Deno는 MIT | **포함하지 않음** — 필요할 때 앱이 각 공식 릴리스에서 받아 별도 프로그램으로 실행 |
+
+화면과 가사 글꼴은 Noto Sans CJK(SIL OFL 1.1)를 그대로 넣었습니다. 무료이고 상업·비상업 용도 모두 쓸 수 있으며, 글꼴만 따로 팔지 않는 한 프로그램과 함께 배포할 수 있어요. 이 글꼴에 없는 일부 글자만 사용자 PC에 있는 Windows 기본 글꼴(Segoe UI)로 채웁니다.
 
 일본어 한자 읽기표에는 EDRDG의 KANJIDIC2 자료가 들어 있으며, [EDRDG 라이선스](https://www.edrdg.org/edrdg/licence.html)(CC BY-SA 4.0)에 따라 씁니다. 가사 스타일 이름의 "TJ·KY"는 화면 느낌을 가리키는 말일 뿐, 해당 회사들과는 관계가 없습니다.
 

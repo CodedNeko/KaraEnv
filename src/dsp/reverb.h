@@ -3,13 +3,14 @@
 //  클래식 : Freeverb (기존 사운드)
 #pragma once
 #include "core.h"
+#include "../i18n.h"
 
 namespace kara {
 
 enum ReverbType { RV_ROOM, RV_CHAMBER, RV_HALL, RV_PLATE, RV_CATHEDRAL, RV_CLASSIC, RV_COUNT };
 inline const char* reverbTypeName(int t) {
     static const char* n[] = {"룸", "체임버", "홀", "플레이트", "대성당", "클래식"};
-    return (t >= 0 && t < RV_COUNT) ? n[t] : "?";
+    return (t >= 0 && t < RV_COUNT) ? tr(n[t]) : "?";   // 화면 언어로
 }
 
 class Freeverb {

@@ -1,6 +1,7 @@
 // params.h — 모든 조절값 (UI 스레드가 쓰고 오디오 스레드가 읽음, 전부 atomic)
 #pragma once
 #include "dsp/core.h"
+#include "i18n.h"
 #include <functional>
 #include <string>
 
@@ -74,7 +75,7 @@ inline int harmIntervalCount() { return 9; }
 inline const char* harmIntervalName(int i) {
     static const char* n[] = {"3도 위 (스케일)", "5도 위 (스케일)", "3도 아래 (스케일)", "6도 아래 (스케일)",
                               "옥타브 위", "옥타브 아래", "장3도 위 (+4)", "완전5도 위 (+7)", "완전4도 아래 (-5)"};
-    return n[std::clamp(i, 0, 8)];
+    return tr(n[std::clamp(i, 0, 8)]);   // 화면 언어로
 }
 
 }  // namespace kara

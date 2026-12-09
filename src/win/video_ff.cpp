@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "../i18n.h"
 #include "video_ff.h"
 
 void appLog(const std::string& msg);   // japanese_win.cpp
@@ -72,7 +73,7 @@ bool spawn(const std::wstring& cmd, bool errToOut, HANDLE& proc, HANDLE& out) {
 // 영상 크기·길이 알아내기: ffmpeg -i 의 안내 글에서 "Video: … 1280x720" 과 "Duration: 00:03:21.50"
 bool probe(int& w, int& h, double& dur, std::string& err) {
     HANDLE proc = nullptr, out = nullptr;
-    if (!spawn(L"\"" + gFfmpeg + L"\" -hide_banner -nostdin -i \"" + gPath + L"\"", true, proc, out)) { err = "ffmpeg 를 실행하지 못함"; return false; }
+    if (!spawn(L"\"" + gFfmpeg + L"\" -hide_banner -nostdin -i \"" + gPath + L"\"", true, proc, out)) { err = T("ffmpeg 를 실행하지 못함"); return false; }
     std::string text; char buf[4096]; DWORD got = 0;
     while (ReadFile(out, buf, sizeof buf, &got, nullptr) && got > 0 && text.size() < 200000) text.append(buf, got);
     WaitForSingleObject(proc, 3000); CloseHandle(proc); CloseHandle(out);
@@ -80,7 +81,7 @@ bool probe(int& w, int& h, double& dur, std::string& err) {
     const size_t d = text.find("Duration: ");
     if (d != std::string::npos) { int hh = 0, mm = 0; double ss = 0; if (sscanf(text.c_str() + d + 10, "%d:%d:%lf", &hh, &mm, &ss) == 3) dur = hh * 3600 + mm * 60 + ss; }
     size_t v = text.find("Video:");
-    if (v == std::string::npos) { err = "영상 트랙이 없거나 읽을 수 없는 파일"; return false; }
+    if (v == std::string::npos) { err = T("영상 트랙이 없거나 읽을 수 없는 파일"); return false; }
     const size_t eol = text.find('\n', v);
     const std::string line = text.substr(v, eol == std::string::npos ? std::string::npos : eol - v);
     for (size_t i = 0; i + 3 < line.size(); ++i) {   // "숫자x숫자" (둘 다 16 이상)
@@ -88,7 +89,7 @@ bool probe(int& w, int& h, double& dur, std::string& err) {
         int a = 0, b = 0, n = 0;
         if (sscanf(line.c_str() + i, "%dx%d%n", &a, &b, &n) == 2 && a >= 16 && b >= 16 && a < 10000 && b < 10000) { w = a; h = b; break; }
     }
-    if (!w || !h) { err = "영상 크기를 알 수 없음"; return false; }
+    if (!w || !h) { err = T("영상 크기를 알 수 없음"); return false; }
     return true;
 }
 
@@ -102,11 +103,11 @@ void run() {
     {
         std::lock_guard<std::mutex> lk(gMx);
         gProbed = true;
-        if (!ok) { gFailed = true; gStatus = "열기 실패: " + err; appLog("배경 영상(FFmpeg): " + gStatus); return; }
+        if (!ok) { gFailed = true; gStatus = T("열기 실패: ") + err; appLog("배경 영상(FFmpeg): " + gStatus); return; }
         int ow = std::min(kMaxW, sw) & ~1; int oh = (int)std::lround((double)ow * sh / sw) & ~1;
         gW = std::max(2, ow); gH = std::max(2, oh); gDur = dur;
-        char b[128]; snprintf(b, sizeof b, "배경 영상(FFmpeg) 열림: %dx%d → %dx%d, %.0f초", sw, sh, gW, gH, dur); appLog(b);
-        gStatus = "여는 중…";
+        char b[256]; snprintf(b, sizeof b, "배경 영상(FFmpeg) 열림: %dx%d → %dx%d, %.0f초", sw, sh, gW, gH, dur); appLog(b);
+        gStatus = T("여는 중…");
     }
     HANDLE out = nullptr;
     std::vector<uint8_t> buf;
@@ -120,14 +121,14 @@ void run() {
             if (out) { CloseHandle(out); out = nullptr; }
             // 반복(내 동영상)은 영상 안 위치만 길이로 나누고, 프레임 시각은 이어지게 둠
             const double inFile = (gLoop && gDur > 1) ? std::fmod(start, gDur) : start;
-            char ss[32]; snprintf(ss, sizeof ss, "%.3f", std::max(0.0, inFile));
+            char ss[256]; snprintf(ss, sizeof ss, "%.3f", std::max(0.0, inFile));
             wchar_t wss[32]; MultiByteToWideChar(CP_UTF8, 0, ss, -1, wss, 32);
             wchar_t vf[96]; swprintf(vf, 96, L"fps=%d,scale=%d:%d:flags=bilinear", (int)kFps, gW, gH);
             const std::wstring cmd = L"\"" + gFfmpeg + L"\" -hide_banner -loglevel error -nostdin " + (gLoop ? L"-stream_loop -1 " : L"") +
                                      L"-ss " + wss + L" -i \"" + gPath + L"\" -an -sn -dn -vf " + vf + L" -pix_fmt bgra -f rawvideo pipe:1";
             HANDLE proc = nullptr;
             if (!spawn(cmd, false, proc, out)) {
-                std::lock_guard<std::mutex> lk(gMx); gFailed = true; gStatus = "ffmpeg 를 실행하지 못함"; appLog("배경 영상(FFmpeg): " + gStatus); return;
+                std::lock_guard<std::mutex> lk(gMx); gFailed = true; gStatus = T("ffmpeg 를 실행하지 못함"); appLog("배경 영상(FFmpeg): " + gStatus); return;
             }
             std::lock_guard<std::mutex> lk(gMx);
             gProc = proc; gRunning = true; gCurStart = start; gReadIdx = 0;
@@ -150,7 +151,7 @@ void run() {
             gRunning = false; gEos = true;
             if (gProc) { CloseHandle(gProc); gProc = nullptr; }
             CloseHandle(out); out = nullptr;
-            if (gReadIdx == 0 && !gLoop) { gStatus = "영상을 풀지 못했어요"; appLog("배경 영상(FFmpeg): 프레임 없음"); }
+            if (gReadIdx == 0 && !gLoop) { gStatus = T("영상을 풀지 못했어요"); appLog("배경 영상(FFmpeg): 프레임 없음"); }
             continue;
         }
         Frame f; f.t = gCurStart + gReadIdx / kFps; f.px.swap(buf);
@@ -178,7 +179,7 @@ void open(const std::wstring& ffmpeg, const std::wstring& p, bool loop) {
     close();
     gQuit = false;
     gFfmpeg = ffmpeg; gPath = p; gLoop = loop; gOpenPath = p;
-    gStatus = "여는 중…";
+    gStatus = T("여는 중…");
     gTh = std::thread(run);
 }
 
@@ -205,7 +206,7 @@ bool frameFor(double vt, std::vector<uint8_t>& bgra, int& w, int& h) {
     gLastShown = f.t; w = gW; h = gH;
     bgra.swap(f.px);
     gQ.pop_front();
-    char b[64]; snprintf(b, sizeof b, "재생 중 %dx%d (FFmpeg)", gW, gH); gStatus = b;
+    char b[256]; snprintf(b, sizeof b, T("재생 중 %dx%d (FFmpeg)"), gW, gH); gStatus = b;
     return true;
 }
 

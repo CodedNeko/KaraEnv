@@ -56,7 +56,7 @@ struct App {
     std::vector<std::string> inDevs, outDevs;
     int selIn = 0, selOut = 0, selOut2 = 0;
     bool wantExclusive = false;   // 켤 때마다 공유 모드로 시작 (설정에서 독점을 고르면 그 실행 동안만)
-    bool karaoke = false;         // VOICE EFFECT APPLY: 마이크에 효과를 입혀 내보냄. 켤 때마다 꺼진 채 시작 (꺼져 있으면 마이크를 열지 않고 반주만 재생)
+    bool karaoke = false;         // VOCAL EFFECT: 마이크에 효과를 입혀 내보냄. 켤 때마다 꺼진 채 시작 (꺼져 있으면 마이크를 열지 않고 반주만 재생)
 
     // 현재 곡
     struct Song {
@@ -109,6 +109,7 @@ struct App {
     bool songMV = false;           // 지금 곡에 '뮤직 비디오'를 체크했는지 (매 프레임 갱신)
     bool lyricsPanelVisible = false;   // 이번 프레임에 기본 모드 가사 화면을 그렸는지 (영상 풀기 여부)
     float uiScale = 1.0f;                 // 화면 크기 배율 (윈도우 배율에 곱함) 0.9 ~ 2.0, Ctrl + = / - / 0
+    int lang = 0;                         // 화면 언어 (i18n.h: 0 한국어, 1 English, 2 日本語, 3 简体中文, 4 繁體中文)
     int theme = 0;                        // 화면 테마: 0 나이트, 1 라이트, 2 시스템 설정 따름             // 기본 화면 노래방 무대의 음정 그래프 표시
     kara::Scale songScale;                // 점수 기준 스케일
     bool scoring = false;
@@ -181,6 +182,7 @@ struct App {
         bool popup = false;             // '새 버전' 창 열기 요청
         std::string latest, notes, page, msg, skipped;   // skipped: '이 버전 건너뛰기'
         double sizeMB = 0;
+        bool msgErr = false;            // msg 가 오류 안내인지
         bool justUpdated = false;       // 업데이트 뒤 처음 실행
     } upd;
 
@@ -221,7 +223,7 @@ void seek(double origSec);
 void setKeyTempo(int semis, float tempo);
 // 장치
 void applyDevices();
-void setKaraoke(bool on);   // VOICE EFFECT APPLY 켜기/끄기 (오디오 장치를 마이크 포함/제외로 다시 엶)
+void setKaraoke(bool on);   // VOCAL EFFECT 켜기/끄기 (오디오 장치를 마이크 포함/제외로 다시 엶)
 void applyOut2();
 // 녹음
 void toggleRecord();

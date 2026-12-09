@@ -10,13 +10,13 @@ static const Section kSections[] = {
 ## 순서대로 해 보세요
 - 유선 헤드폰을 꽂고 KaraEnv.exe를 실행합니다. 서명되지 않은 프로그램이라 SmartScreen이 막으면 '추가 정보 → 실행'을 누르세요.
 - 설정 페이지의 '오디오 장치'에서 마이크와 출력 장치를 고르고 '적용'을 누릅니다.
-- 왼쪽 아래 VOICE EFFECT APPLY를 켜면 마이크가 열리고, 내 목소리에 효과가 입혀져 헤드폰으로 나옵니다. 끄면 마이크를 열지 않고 반주만 재생합니다.
+- 왼쪽 아래 VOCAL EFFECT를 켜면 마이크가 열리고, 내 목소리에 효과가 입혀져 헤드폰으로 나옵니다. 끄면 마이크를 열지 않고 반주만 재생합니다.
 - 유튜브로 부르는 도구(yt-dlp · Deno)는 처음 유튜브 링크를 넣거나 검색할 때 공식 GitHub 릴리스에서 저절로 받아 옵니다(1~2분). 설정 → '유튜브 도구'에서 직접 설치해도 돼요.
 - 노래방 페이지 오른쪽 예약 목록에 유튜브 링크를 붙여 넣거나, 제목·가수로 검색하거나, 음악 파일을 끌어 놓습니다. 받기가 끝나면 자동으로 재생되고 가사를 찾아 보여 줍니다.
 - F11을 누르면 실제 반주기 같은 전체 화면 노래방 모드가 됩니다.
-> 프로그램을 켤 때마다 VOICE EFFECT APPLY는 꺼져 있고, 오디오 모드는 공유 모드로 시작합니다. 다른 앱 소리와 함께 쓰기 좋고, 마이크는 필요할 때만 열립니다.)"},
+> 프로그램을 켤 때마다 VOCAL EFFECT는 꺼져 있고, 오디오 모드는 공유 모드로 시작합니다. 다른 앱 소리와 함께 쓰기 좋고, 마이크는 필요할 때만 열립니다.)"},
 
-{"VOICE EFFECT APPLY", R"(사이드바 왼쪽 아래, 바이패스 위에 있는 스위치입니다(단축키 K).
+{"VOCAL EFFECT", R"(사이드바 왼쪽 아래, 바이패스 위에 있는 스위치입니다(단축키 K).
 - 켜짐: 마이크 입력을 받아 보컬 처리(게이트·EQ·컴프·디에서·하울링 억제), 키 변경·오토튠·화음, 에코·리버브를 입혀 반주와 함께 내보냅니다. 왼쪽에 빨간 점이 보이면 마이크를 쓰는 중입니다.
 - 꺼짐: 마이크를 아예 열지 않고 반주만 재생합니다. 위쪽 막대에 '마이크 꺼짐'이 표시되고, 음정 그래프·점수·튜너에는 목소리가 들어오지 않습니다.
 - 켜고 끄면 오디오 장치를 다시 열기 때문에 아주 짧게 소리가 끊길 수 있습니다. 반주는 그 자리에서 이어집니다. 녹음 중이었다면 녹음은 멈춥니다.
@@ -52,7 +52,7 @@ static const Section kSections[] = {
 - MR 키: 반주의 키를 ±12반음 바꿉니다(↑ ↓). 템포: 50~150%. 현재 위치부터 먼저 처리해 바로 반영됩니다.
 - 곡 BPM과 조성은 자동으로 분석해 표시합니다. 반주·내 목소리 볼륨 노브도 여기 있습니다.
 ## 점수
-오른쪽 아래에 실시간 점수(음정·안정·성량)가 나오고, 곡이 끝나면 최종 점수가 남습니다. VOICE EFFECT APPLY가 켜져 있어야 목소리가 들어옵니다(점수 방식은 '음정 그래프와 점수' 참고).)"},
+오른쪽 아래에 실시간 점수(음정·안정·성량)가 나오고, 곡이 끝나면 최종 점수가 남습니다. VOCAL EFFECT가 켜져 있어야 목소리가 들어옵니다(점수 방식은 '음정 그래프와 점수' 참고).)"},
 
 {"예약 목록 · 유튜브", R"(## 곡 넣기
 - 유튜브 링크를 입력 칸에 붙여 넣고 '추가'(또는 Enter): 바로 예약되고 오디오를 받기 시작합니다.
@@ -93,7 +93,9 @@ static const Section kSections[] = {
 ## 일본어 가사
 - 한자 위에 후리가나(히라가나), 가운데 원문, 아래에 한글 독음 한 줄이 나옵니다. 함께 든 MeCab + IPADIC 사전으로 읽기를 구하므로 인터넷이 필요 없습니다.
 - 한글 독음과 후리가나는 설정 → 가사 표시에서 따로 켜고 끕니다. 일본어 줄에 섞인 영어는 독음 줄에도 그대로 들어갑니다.
-- 읽기가 틀리면 가사 편집기에서 한자를 눌러 추천 읽기를 고르거나 직접 고칩니다.)"},
+- 읽기가 틀리면 가사 편집기에서 한자를 눌러 추천 읽기를 고르거나 직접 고칩니다.
+## 중국어 가사
+- 한자만 있는 가사는 간체·번체를 가려 중국어 전용 글꼴(Noto Sans CJK SC · TC)로 그립니다. 같은 한자라도 나라마다 모양이 조금씩 달라서예요.)"},
 
 {"가사 편집기", R"(가사 막대의 '편집', 노래방 모드 조작 막대의 '가사 편집', 또는 E 키로 엽니다. 위쪽 미리보기에 고친 내용이 바로 보입니다.
 ## 줄 편집
@@ -165,30 +167,31 @@ static const Section kSections[] = {
 - 음정(60%): 부른 음이 조성의 음에 얼마나 가까운가. 비브라토는 평균되어 감점이 거의 없습니다.
 - 안정(25%): 음을 흔들림 없이 유지했는가.
 - 성량(15%): 곡 길이 대비 노래한 시간.
-> 음이탈은 잘 잡지만 '조성 안의 다른 음을 정확히 부른 경우'는 구분하지 못합니다. VOICE EFFECT APPLY가 꺼져 있으면 목소리가 들어오지 않아 점수가 매겨지지 않습니다.)"},
+> 음이탈은 잘 잡지만 '조성 안의 다른 음을 정확히 부른 경우'는 구분하지 못합니다. VOCAL EFFECT가 꺼져 있으면 목소리가 들어오지 않아 점수가 매겨지지 않습니다.)"},
 
 {"녹음", R"(녹음 페이지의 버튼이나 R 키로 시작·정지합니다.
 - 믹스(반주 + 목소리)와 보컬(목소리만)을 따로 WAV로 저장합니다(Recordings 폴더).
 - '곡을 시작하면 자동 녹음'을 켜 두면 곡마다 자동으로 녹음합니다.
 - 싱크 보정: 목소리가 반주보다 늦게 녹음되는 만큼 반주를 미룹니다. 자동(장치 지연)이 기본입니다.
 - 녹음 파일 목록에서 바로 듣거나, '폴더 열기'로 엽니다.
-> VOICE EFFECT APPLY를 켜거나 끄면 녹음이 멈춥니다. 녹음하기 전에 켜 두세요.)"},
+> VOCAL EFFECT를 켜거나 끄면 녹음이 멈춥니다. 녹음하기 전에 켜 두세요.)"},
 
 {"프리셋", R"(- 기본 프리셋 10종: 노래방, 콘서트홀, 스튜디오, 발라드, 동굴, 라디오 DJ, 더블 보컬, 오토튠, 하모니, 원음. 누르면 바로 적용됩니다.
 - 내 프리셋: 지금의 보컬·공간·피치 설정에 이름을 붙여 저장하고, 불러오기·덮어쓰기·삭제합니다(presets 폴더).)"},
 
 {"설정 페이지", R"(- 화면: 테마(나이트 · 라이트 · 윈도우 설정 따름)와 화면 크기(90~200%). 위쪽 막대의 해/달 버튼, Ctrl + = / - / 0으로도 바꿉니다.
+- 언어: 한국어 · 영어 · 일본어 · 중국어 간체 · 중국어 번체.
 - 노래방 모드 배경: 배경 11가지, 사진·동영상 고르기, 어둡게, FFmpeg 설치.
 - 오디오 장치: 마이크·출력·모드(공유/독점). 처리 단위와 추정 왕복 지연이 보입니다.
 - 두 번째 출력: 스피커·방송·녹화용 장치로 함께 보내기.
 - 유튜브 도구: yt-dlp + Deno 설치·업데이트.
 - 프로그램 업데이트: 지금 버전 확인, '업데이트 확인', 켤 때 새 버전 확인 스위치.
 - 단축키 목록, 가사 표시(스타일·색·크기·독음·후리가나·제목 카드).
-> 설정과 예약 목록은 exe 옆 KaraEnv.ini에 자동 저장됩니다. 단, VOICE EFFECT APPLY와 독점 모드는 켤 때마다 꺼짐·공유로 시작합니다.)"},
+> 설정과 예약 목록은 exe 옆 KaraEnv.ini에 자동 저장됩니다. 단, VOCAL EFFECT와 독점 모드는 켤 때마다 꺼짐·공유로 시작합니다.)"},
 
 {"단축키", R"(K:Space|재생 / 일시정지
 K:← →|5초 이동
-K:K|VOICE EFFECT APPLY 켜기 / 끄기
+K:K|VOCAL EFFECT 켜기 / 끄기
 K:B|바이패스
 K:M|내 목소리 음소거
 K:N|다음 곡
@@ -228,11 +231,12 @@ K:Ctrl + = / - / 0|화면 크게 / 작게 / 원래대로
 - backgrounds/: 노래방 모드 배경 사진
 - tools/: yt-dlp.exe, deno.exe, ffmpeg.exe
 - dic/: 일본어 사전(ipadic)과 한자 읽기표
+- fonts/: Noto Sans CJK 글꼴 (SIL Open Font License)
 - update/: 업데이트를 받는 동안만 쓰는 임시 폴더 (다음 실행 때 지워짐)
 - KaraEnv.log: 문제가 생겼을 때의 기록)"},
 
 {"문제 해결", R"(- 소리가 안 나요: 설정 → 오디오 장치에서 출력 장치를 확인하고 '적용'. 위쪽 막대에 '장치 없음'이면 다른 장치를 고르세요.
-- 내 목소리가 안 들려요: VOICE EFFECT APPLY가 켜져 있는지, 음소거(M)가 꺼져 있는지, 마이크 장치와 입력 게인을 확인하세요.
+- 내 목소리가 안 들려요: VOCAL EFFECT가 켜져 있는지, 음소거(M)가 꺼져 있는지, 마이크 장치와 입력 게인을 확인하세요.
 - 목소리가 두 번 들려요: 윈도우 마이크 속성의 '이 장치로 듣기'를 끄세요.
 - 지연이 느껴져요: 유선 헤드폰을 쓰고, 독점 모드를 고르고, 키 변경·오토튠을 꺼 보세요.
 - '삐-' 소리가 나요: 스피커 볼륨을 줄이거나 하울링 억제를 켜고, 마이크를 스피커에서 멀리 두세요.
@@ -253,7 +257,7 @@ static std::string lower(const char* s) { std::string r(s); for (auto& c : r) if
 static bool matches(int i) {
     if (!query[0]) return true;
     const std::string q = lower(query);
-    return lower(kSections[i].title).find(q) != std::string::npos || lower(kSections[i].body).find(q) != std::string::npos;
+    return lower(T(kSections[i].title)).find(q) != std::string::npos || lower(T(kSections[i].body)).find(q) != std::string::npos;
 }
 
 static void wrapText(ImU32 col, const std::string& s) {
@@ -326,7 +330,7 @@ static void Page(float w, float h) {
     BeginCard("##helptoc", tocW, h);
     {
         ImGui::SetNextItemWidth(tocW - px(36));
-        ImGui::InputTextWithHint("##helpq", "도움말 검색", query, sizeof query);
+        ImGui::InputTextWithHint("##helpq", T("도움말 검색"), query, sizeof query);
         ImGui::Dummy(ImVec2(0, px(4)));
         ImGui::BeginChild("##tocscroll", ImVec2(0, 0), ImGuiChildFlags_None);
         {   // 글꼴은 이 자식 창 안에서만 (EndChild 전에 되돌림)
@@ -342,10 +346,10 @@ static void Page(float w, float h) {
             const bool hv = ImGui::IsItemHovered(), sel = current == i;
             if (sel) dl->AddRectFilled(a, b, C_WHITE, px(8));
             else if (hv) dl->AddRectFilled(a, b, C_CARD2, px(8));
-            dl->AddText(ImVec2(a.x + px(12), a.y + (px(32) - ImGui::GetFontSize()) / 2), sel ? C_BLACK : (hv ? C_WHITE : C_DIM), kSections[i].title);
+            dl->AddText(ImVec2(a.x + px(12), a.y + (px(32) - ImGui::GetFontSize()) / 2), sel ? C_BLACK : (hv ? C_WHITE : C_DIM), T(kSections[i].title));
             ImGui::PopID();
         }
-        if (!shown) { FontScope f2(F, 13.0f); TextCol(C_FAINT, "찾는 내용이 없어요"); }
+        if (!shown) { FontScope f2(F, 13.0f); TextCol(C_FAINT, T("찾는 내용이 없어요")); }
         }
         ImGui::EndChild();
     }
@@ -366,10 +370,10 @@ static void Page(float w, float h) {
             if (!matches(i)) continue;
             if (jumpTo == i) { ImGui::SetScrollHereY(0.0f); jumpTo = -1; }
             if (ImGui::GetCursorPosY() <= scrollY + px(40) || cur < 0) cur = i;
-            { FontScope f(FB, 21.0f); TextCol(C_WHITE, "%s", kSections[i].title); }
+            { FontScope f(FB, 21.0f); TextCol(C_WHITE, "%s", T(kSections[i].title)); }
             ImGui::Dummy(ImVec2(0, px(2)));
             FontScope f(F, 14.5f);
-            drawBody(kSections[i].body, tw);
+            drawBody(T(kSections[i].body), tw);
             ImGui::Dummy(ImVec2(0, px(22)));
             if (i < kN - 1) { const ImVec2 sp = ImGui::GetCursorScreenPos(); ImGui::GetWindowDrawList()->AddLine(ImVec2(sp.x, sp.y - px(11)), ImVec2(sp.x + tw, sp.y - px(11)), C_LINE); }
         }
@@ -377,7 +381,7 @@ static void Page(float w, float h) {
         if (cur >= 0) current = cur;
         {
             FontScope f(F, 12.0f);
-            TextCol(C_FAINT, "KaraEnv 도움말");
+            TextCol(C_FAINT, T("KaraEnv 도움말"));
         }
     }
     ImGui::EndChild();

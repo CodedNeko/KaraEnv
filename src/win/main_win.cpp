@@ -35,6 +35,8 @@
 #include <chrono>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <functional>
 #include <memory>
 
@@ -51,6 +53,7 @@ void appLog(const std::string& msg);   // japanese_win.cpp
 #include "winapp.h"
 #include "updater.h"
 #include "../version.h"
+#include "../i18n.h"
 
 namespace fs = std::filesystem;
 using namespace kara;
@@ -201,7 +204,7 @@ static bool tryOpen(const ma_device_id* cap, const ma_device_id* pb, ma_share_mo
     return ma_device_init(&gCtx, &c, &gDev) == MA_SUCCESS;
 }
 
-// VOICE EFFECT APPLY 꺼짐: 마이크 없이 출력만 (반주 재생)
+// VOCAL EFFECT 꺼짐: 마이크 없이 출력만 (반주 재생)
 static bool tryOpenPlayback(const ma_device_id* pb, ma_share_mode pm, uint32_t period) {
     ma_device_config c = ma_device_config_init(ma_device_type_playback);
     c.playback.pDeviceID = pb; c.playback.format = ma_format_f32; c.playback.channels = 2; c.playback.shareMode = pm;
@@ -231,16 +234,16 @@ static void openOut2() {
     closeOut2();
     if (!g.p.out2On.load() || !gDevOpen || gPbIds.empty()) return;
     const int idx = std::clamp(g.selOut2, 0, (int)gPbIds.size() - 1);
-    if (idx == g.selOut && g.st.modeText.find("독점") != std::string::npos) { g.notify("두 번째 출력이 첫 번째 출력과 같은 장치입니다 (독점 모드)"); return; }
+    if (idx == g.selOut && g.st.modeText.find("독점") != std::string::npos) { g.notify(T("두 번째 출력이 첫 번째 출력과 같은 장치입니다 (독점 모드)")); return; }
     ma_device_config c = ma_device_config_init(ma_device_type_playback);
     c.playback.pDeviceID = &gPbIds[idx]; c.playback.format = ma_format_f32; c.playback.channels = 2;
     c.sampleRate = 0; c.dataCallback = out2Callback;
     c.performanceProfile = ma_performance_profile_low_latency;
-    if (ma_device_init(&gCtx, &c, &gDev2) != MA_SUCCESS) { g.notify("두 번째 출력 장치를 열 수 없습니다"); return; }
+    if (ma_device_init(&gCtx, &c, &gDev2) != MA_SUCCESS) { g.notify(T("두 번째 출력 장치를 열 수 없습니다")); return; }
     gDev2Open = true;
     gOut2.prepare(gDev.sampleRate, gDev2.sampleRate);
     gOut2.enabled = true;
-    if (ma_device_start(&gDev2) != MA_SUCCESS) { closeOut2(); g.notify("두 번째 출력 시작 실패"); return; }
+    if (ma_device_start(&gDev2) != MA_SUCCESS) { closeOut2(); g.notify(T("두 번째 출력 시작 실패")); return; }
     g.st.out2Ok = true; g.st.out2Name = g.outDevs[idx];
 }
 
@@ -252,7 +255,7 @@ static void openAudio() {
     if (gDevOpen) { ma_device_uninit(&gDev); gDevOpen = false; }
     g.st.deviceOk = false;
     const bool mic = g.karaoke && !gCapIds.empty();
-    if (gPbIds.empty() || (g.karaoke && gCapIds.empty())) { g.notify(gPbIds.empty() ? "오디오 장치를 찾을 수 없습니다" : "마이크를 찾을 수 없어 반주만 재생합니다"); if (gPbIds.empty()) return; }
+    if (gPbIds.empty() || (g.karaoke && gCapIds.empty())) { g.notify(gPbIds.empty() ? T("오디오 장치를 찾을 수 없습니다") : T("마이크를 찾을 수 없어 반주만 재생합니다")); if (gPbIds.empty()) return; }
     const ma_device_id* cap = mic ? &gCapIds[std::clamp(g.selIn, 0, (int)gCapIds.size() - 1)] : nullptr;
     const ma_device_id* pb = &gPbIds[std::clamp(g.selOut, 0, (int)gPbIds.size() - 1)];
     PeriodInfo cp = mic ? queryPeriod(cap) : PeriodInfo(), pp = queryPeriod(pb);
@@ -261,7 +264,7 @@ static void openAudio() {
     const uint32_t exPeriod = (uint32_t)std::ceil(minMs * rate / 1000.0);
     const ma_share_mode EX = ma_share_mode_exclusive, SH = ma_share_mode_shared;
     bool ok = false;
-    if (!mic) {   // VOICE EFFECT APPLY 꺼짐: 마이크를 열지 않음
+    if (!mic) {   // VOCAL EFFECT 꺼짐: 마이크를 열지 않음
         if (g.wantExclusive && (ok = tryOpenPlayback(pb, EX, exPeriod))) g.st.modeText = "독점";
         if (!ok && (ok = tryOpenPlayback(pb, SH, 0))) g.st.modeText = g.wantExclusive ? "공유(독점 실패)" : "공유";
     } else {
@@ -271,7 +274,7 @@ static void openAudio() {
         }
         if (!ok && (ok = tryOpen(cap, pb, SH, SH, 1))) g.st.modeText = g.wantExclusive ? "공유(독점 실패)" : "공유";
     }
-    if (!ok) { g.notify("오디오 장치를 열 수 없습니다. 설정에서 다른 장치를 골라 주세요.", 6); return; }
+    if (!ok) { g.notify(T("오디오 장치를 열 수 없습니다. 설정에서 다른 장치를 골라 주세요."), 6); return; }
     gDevOpen = true; gLost = false;
     const uint32_t oldSr = g.st.sr;
     g.st.sr = gDev.sampleRate;
@@ -282,7 +285,7 @@ static void openAudio() {
     g.st.inName = mic ? g.inDevs[g.selIn] : std::string(); g.st.outName = g.outDevs[g.selOut];
     gVoice.prepare((float)gDev.sampleRate, g.p);  // 장치 정지 상태에서 할당
     gRec.prepare(gDev.sampleRate);
-    if (ma_device_start(&gDev) != MA_SUCCESS) { ma_device_uninit(&gDev); gDevOpen = false; g.notify("오디오 시작 실패"); return; }
+    if (ma_device_start(&gDev) != MA_SUCCESS) { ma_device_uninit(&gDev); gDevOpen = false; g.notify(T("오디오 시작 실패")); return; }
     g.st.deviceOk = true;
     openOut2();
     if (oldSr != g.st.sr && g.song.loaded) reloadCurrentSong();
@@ -327,7 +330,7 @@ static std::string safeName(std::string s) {
     // UTF-8 경계를 지키며 40바이트 근처로 자르기
     if (s.size() > 40) { size_t n = 40; while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n; s = s.substr(0, n); }
     while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
-    return s.empty() ? "곡" : s;
+    return s.empty() ? T("곡") : s;
 }
 static fs::path recDir() { fs::path d = plat::dataDir() / L"Recordings"; std::error_code ec; fs::create_directories(d, ec); return d; }
 
@@ -348,20 +351,20 @@ void act::refreshRecordings() {
 }
 
 static void startRecording() {
-    if (!gDevOpen) { g.notify("오디오 장치가 열려 있지 않습니다"); return; }
-    char ts[32]; time_t t = time(nullptr); strftime(ts, sizeof ts, "%Y-%m-%d %H-%M-%S", localtime(&t));
-    const std::string base = std::string(ts) + " " + safeName(g.song.loaded ? g.song.title : "녹음");
+    if (!gDevOpen) { g.notify(T("오디오 장치가 열려 있지 않습니다")); return; }
+    char ts[256]; time_t t = time(nullptr); strftime(ts, sizeof ts, "%Y-%m-%d %H-%M-%S", localtime(&t));
+    const std::string base = std::string(ts) + " " + safeName(g.song.loaded ? g.song.title : T("녹음"));
     const float syncMs = g.p.recSyncMs.load() < 0 ? (float)g.st.estLatencyMs : g.p.recSyncMs.load();
     const uint32_t syncFrames = (uint32_t)(syncMs * 0.001f * g.st.sr);
-    if (gRec.start(recDir() / W(base + " 믹스.wav"), recDir() / W(base + " 보컬.wav"), syncFrames)) {
-        g.recording = true; g.lastRecName = base; g.notify("녹음 시작");
-    } else g.notify("녹음 파일을 만들 수 없습니다");
+    if (gRec.start(recDir() / W(base + T(" 믹스.wav")), recDir() / W(base + T(" 보컬.wav")), syncFrames)) {
+        g.recording = true; g.lastRecName = base; g.notify(T("녹음 시작"));
+    } else g.notify(T("녹음 파일을 만들 수 없습니다"));
 }
 static void stopRecording() {
     if (!g.recording) return;
     gRec.stop(); g.recording = false;
     act::refreshRecordings();
-    g.notify("녹음 저장됨: " + g.lastRecName);
+    g.notify(T("녹음 저장됨: ") + g.lastRecName);
 }
 void act::toggleRecord() { if (g.recording) stopRecording(); else startRecording(); }
 void act::openRecFolder() { ShellExecuteW(nullptr, L"open", recDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
@@ -425,11 +428,11 @@ static void installSong(int queueId, std::string title, std::shared_ptr<SongAudi
 }
 
 static void loadSong(const QueueItem& it, double startSec = 0) {
-    if (!gDevOpen) { g.notify("오디오 장치를 먼저 열어 주세요 (설정)"); return; }
+    if (!gDevOpen) { g.notify(T("오디오 장치를 먼저 열어 주세요 (설정)")); return; }
     gLoaderCancel = true;
     if (gLoader.joinable()) gLoader.join();
     gLoaderCancel = false;
-    g.song.loading = true; g.song.loadMsg = "불러오는 중: " + it.displayTitle();
+    g.song.loading = true; g.song.loadMsg = T("불러오는 중: ") + it.displayTitle();
     const std::wstring audio = W(it.audioPath);
     std::wstring video = W(it.videoPath);
     if (video.empty() && !it.isUrl) {   // 영상 파일로 넣은 곡은 그 파일의 영상을 씀 (FFmpeg)
@@ -445,8 +448,8 @@ static void loadSong(const QueueItem& it, double startSec = 0) {
         const bool ok = decodeAudioFile(audio, sr, src->pcm, src->frames, err, &gLoaderCancel);
         CoUninitialize();
         if (gLoaderCancel) return;
-        if (!ok) { postUi([=] { g.song.loading = false; g.notify("재생할 수 없음: " + err, 5); }); return; }
-        postUi([] { g.song.loadMsg = "분석 중…"; });
+        if (!ok) { postUi([=] { g.song.loading = false; g.notify(T("재생할 수 없음: ") + err, 5); }); return; }
+        postUi([] { g.song.loadMsg = T("분석 중…"); });
         SongAnalysis an = analyzeSong(*src);
         if (gLoaderCancel) return;
         postUi([=] { installSong(id, title, src, an, video, startSec); });
@@ -466,7 +469,7 @@ void act::playQueue(int id) {
         if (f == g.queue.end()) return;
         it = *f;
     }
-    if (it.st != QueueItem::Ready) { g.notify(it.st == QueueItem::Failed ? "이 곡은 받지 못했습니다: " + it.err : "아직 준비 중입니다"); return; }
+    if (it.st != QueueItem::Ready) { g.notify(it.st == QueueItem::Failed ? T("이 곡은 받지 못했습니다: ") + it.err : T("아직 준비 중입니다")); return; }
     loadSong(it);
 }
 static int gNextId = 1000;
@@ -474,12 +477,12 @@ void act::addUrl(const std::string& url0, const std::string& title) {
     std::string url = url0;
     while (!url.empty() && isspace((unsigned char)url.back())) url.pop_back();
     while (!url.empty() && isspace((unsigned char)url.front())) url.erase(url.begin());
-    if (!ytValidUrl(url)) { g.notify("http로 시작하는 유튜브 링크를 붙여 넣어 주세요"); return; }
+    if (!ytValidUrl(url)) { g.notify(T("http로 시작하는 유튜브 링크를 붙여 넣어 주세요")); return; }
     QueueItem it; it.id = ++gNextId; it.isUrl = true; it.source = url; it.title = title.empty() ? url : title; it.st = QueueItem::Waiting;
     { std::lock_guard<std::mutex> lk(g.qmx); g.queue.push_back(it); }
-    if (g.ytdlpFound || g.toolsBusy) g.notify(g.ytdlpFound ? "예약됨 · 받는 중" : "예약됨 · 유튜브 도구를 받는 중이에요", 5);
+    if (g.ytdlpFound || g.toolsBusy) g.notify(g.ytdlpFound ? T("예약됨 · 받는 중") : T("예약됨 · 유튜브 도구를 받는 중이에요"), 5);
     else {   // 처음 유튜브를 쓸 때 도구(yt-dlp · Deno)를 공식 GitHub 릴리스에서 받아 둠 → 끝나면 이어서 받음
-        g.notify("예약됨 · 유튜브 도구를 처음 한 번 받는 중이에요 (1~2분)", 6);
+        g.notify(T("예약됨 · 유튜브 도구를 처음 한 번 받는 중이에요 (1~2분)"), 6);
         act::installTools();
     }
     saveSettings();
@@ -487,7 +490,8 @@ void act::addUrl(const std::string& url0, const std::string& title) {
 void act::addFiles() {
     std::vector<wchar_t> buf(32768, 0);
     OPENFILENAMEW ofn{}; ofn.lStructSize = sizeof ofn;
-    ofn.lpstrFilter = L"음악·영상 파일\0*.mp3;*.m4a;*.aac;*.wav;*.flac;*.ogg;*.wma;*.mp4;*.mkv;*.mov;*.webm;*.avi\0모든 파일\0*.*\0";
+    const std::wstring filter = fileFilter(T("음악·영상 파일"), L"*.mp3;*.m4a;*.aac;*.wav;*.flac;*.ogg;*.wma;*.mp4;*.mkv;*.mov;*.webm;*.avi");
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = buf.data(); ofn.nMaxFile = (DWORD)buf.size();
     ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return;
@@ -508,7 +512,7 @@ void act::addFilePaths(const std::vector<std::string>& u8files) {
         std::lock_guard<std::mutex> lk(g.qmx); g.queue.push_back(it); ++added;
     }
     if (added && !g.song.loaded && !g.song.loading) { int id; { std::lock_guard<std::mutex> lk(g.qmx); id = g.queue[g.queue.size() - added].id; } act::playQueue(id); }
-    else if (added) { char b[64]; snprintf(b, sizeof b, "예약 목록에 %d곡을 추가했어요", added); g.notify(b); }
+    else if (added) { char b[256]; snprintf(b, sizeof b, T("예약 목록에 %d곡을 추가했어요"), added); g.notify(b); }
     saveSettings();
 }
 
@@ -531,11 +535,11 @@ void act::setSongMeta(int queueId, const std::string& title0, const std::string&
         g.song.title = copy.displayTitle();
         if (refindLyrics) {
             act::lyricsRefind(copy.hasUserMeta() ? copy.userTitle : copy.metaTrack, copy.hasUserMeta() ? copy.userArtist : copy.metaArtist, copy.displayTitle());
-            g.notify("곡 정보를 고치고 가사를 다시 찾는 중이에요");
+            g.notify(T("곡 정보를 고치고 가사를 다시 찾는 중이에요"));
             return;
         }
     }
-    g.notify(copy.hasUserMeta() ? "곡 정보를 고쳤어요" : "곡 정보를 자동으로 되돌렸어요");
+    g.notify(copy.hasUserMeta() ? T("곡 정보를 고쳤어요") : T("곡 정보를 자동으로 되돌렸어요"));
 }
 
 // ------------------------------------------------------------------ 탐색기에서 끌어 놓기
@@ -604,9 +608,9 @@ struct DropTarget : IDropTarget {
         if (!img.empty()) {
             const int id = guiMetaEditingId();
             if (id >= 0) act::setSongThumb(id, U(img));
-            else g.notify("곡 정보 창(연필 버튼)을 열고 이미지를 놓으면 썸네일로 바뀌어요");
+            else g.notify(T("곡 정보 창(연필 버튼)을 열고 이미지를 놓으면 썸네일로 바뀌어요"));
         }
-        if (audio.empty() && lyr.empty() && img.empty()) g.notify("음악·영상 파일이나 가사 파일(lrc·srt·ass·vtt·txt)만 놓을 수 있어요");
+        if (audio.empty() && lyr.empty() && img.empty()) g.notify(T("음악·영상 파일이나 가사 파일(lrc·srt·ass·vtt·txt)만 놓을 수 있어요"));
         return S_OK;
     }
 };
@@ -742,9 +746,9 @@ void act::setQueueMV(int id, bool on) {
     }
     saveSettings();
     if (fetch) fetchMissingVideo(id);   // 받아 둔 곡이면 영상만 미리 받아 둠
-    if (audioFile) g.notify("영상이 없는 음악 파일이라 영상을 틀 수 없어요 (영상 파일을 넣으면 그 영상을 틀어요)", 4);
-    else if (on && !g.ffmpegFound) g.notify("뮤직 비디오를 틀려면 FFmpeg가 필요해요 · 설정 → 노래방 모드 배경에서 설치", 4);
-    else if (on) g.notify("뮤직 비디오: 이 곡은 기본·노래방 모드 모드 모두 배경에 영상을 틀어요", 2.5);
+    if (audioFile) g.notify(T("영상이 없는 음악 파일이라 영상을 틀 수 없어요 (영상 파일을 넣으면 그 영상을 틀어요)"), 4);
+    else if (on && !g.ffmpegFound) g.notify(T("뮤직 비디오를 틀려면 FFmpeg가 필요해요 · 설정 → 노래방 모드 배경에서 설치"), 4);
+    else if (on) g.notify(T("뮤직 비디오: 이 곡은 기본·노래방 모드 모드 모두 배경에 영상을 틀어요"), 2.5);
 }
 void act::moveQueue(int id, int dir) {
     std::lock_guard<std::mutex> lk(g.qmx);
@@ -770,7 +774,7 @@ void act::nextSong() {
         for (size_t i = 0; i < g.queue.size(); ++i) if (g.queue[i].id == g.song.queueId) start = i + 1;
         for (size_t i = start; i < g.queue.size(); ++i) if (g.queue[i].st == QueueItem::Ready) { next = g.queue[i].id; break; }
     }
-    if (next >= 0) act::playQueue(next); else g.notify("다음 곡이 없습니다");
+    if (next >= 0) act::playQueue(next); else g.notify(T("다음 곡이 없습니다"));
 }
 void act::seek(double origSec) {
     Track* t = gPlayer.track.load();
@@ -781,7 +785,7 @@ void act::seek(double origSec) {
     if (gJob) gJob->requestFrame(gPlayer.pos);
 }
 void act::setKeyTempo(int semis, float tempo) {
-    if (!gSrc) { g.notify("먼저 곡을 재생해 주세요"); return; }
+    if (!gSrc) { g.notify(T("먼저 곡을 재생해 주세요")); return; }
     semis = std::clamp(semis, -12, 12); tempo = std::clamp(tempo, 0.5f, 1.5f);
     Track* cur = gPlayer.track.load();
     const double origFrame = cur ? gPlayer.pos.load() * cur->tempo : 0;
@@ -816,7 +820,7 @@ static void fetchMissingVideo(int queueId) {
     static std::vector<int> tried;
     if (std::find(tried.begin(), tried.end(), queueId) != tried.end()) return;
     YtTools tools; { std::lock_guard<std::mutex> lk(gToolsMx); tools = gTools; }
-    if (tools.ytdlp.empty()) { g.bgVid.status = "유튜브 도구가 필요해요"; return; }
+    if (tools.ytdlp.empty()) { g.bgVid.status = T("유튜브 도구가 필요해요"); return; }
     std::string url;
     {
         std::lock_guard<std::mutex> lk(g.qmx);
@@ -825,14 +829,14 @@ static void fetchMissingVideo(int queueId) {
     }
     if (url.empty()) return;
     tried.push_back(queueId);
-    if (g.song.queueId == queueId) g.bgVid.status = "이 곡의 영상을 받는 중…";
+    if (g.song.queueId == queueId) g.bgVid.status = T("이 곡의 영상을 받는 중…");
     std::thread([queueId, url, tools] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         YtResult r; std::string err;
         const bool ok = ytDownload(tools, url, (plat::dataDir() / L"cache").wstring(),
                                    [queueId](const std::string& st, float p) {
-                                       char b[48]; snprintf(b, sizeof b, "이 곡의 영상을 받는 중… %d%%", (int)(p * 100));
-                                       const std::string m = st.find("영상") != std::string::npos ? std::string(b) : st;
+                                       char b[256]; snprintf(b, sizeof b, T("이 곡의 영상을 받는 중… %d%%"), (int)(p * 100));
+                                       const std::string m = st.find(T("영상 받는 중")) != std::string::npos ? std::string(b) : st;
                                        postUi([queueId, m] { if (g.song.queueId == queueId) g.bgVid.status = m; });
                                    }, r, err, &gDlQuit, true);
         CoUninitialize();
@@ -842,7 +846,7 @@ static void fetchMissingVideo(int queueId) {
                 std::lock_guard<std::mutex> lk(g.qmx);
                 for (auto& q : g.queue) if (q.id == queueId) { q.videoFetching = false; if (ok && !r.videoPath.empty()) { q.videoPath = r.videoPath; found = true; } }
             }
-            if (!found) { appLog("유튜브 영상 받기 실패: " + err); if (g.song.queueId == queueId) g.bgVid.status = "이 곡의 영상을 받지 못했어요"; return; }
+            if (!found) { appLog("유튜브 영상 받기 실패: " + err); if (g.song.queueId == queueId) g.bgVid.status = T("이 곡의 영상을 받지 못했어요"); return; }
             appLog("유튜브 영상 받음: " + r.videoPath);
             saveSettings();
             if (g.song.queueId == queueId && g.song.loaded) gCurVideo = W(r.videoPath);
@@ -860,7 +864,7 @@ static void downloadLoop() {
         }
         YtTools tools; { std::lock_guard<std::mutex> lk(gToolsMx); tools = gTools; }
         if (!have || tools.ytdlp.empty()) {
-            if (have) { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == job.id) q.stage = "도구 설치 필요"; }
+            if (have) { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == job.id) q.stage = T("도구 설치 필요"); }
             for (int i = 0; i < 10 && !gDlQuit; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
@@ -869,7 +873,7 @@ static void downloadLoop() {
             for (auto& q : g.queue) if (q.id == job.id) f(q);
         };
         gDlCancelJob = false; gDlJobId = job.id;
-        update([](QueueItem& q) { q.st = QueueItem::Downloading; q.progress = 0; q.stage = "정보 확인"; });
+        update([](QueueItem& q) { q.st = QueueItem::Downloading; q.progress = 0; q.stage = T("정보 확인"); });
         YtResult r; std::string err;
         const bool ok = ytDownload(tools, job.source, (plat::dataDir() / L"cache").wstring(),
                                    [&](const std::string& stage, float p) { update([&](QueueItem& q) { q.stage = stage; q.progress = p; }); },
@@ -896,7 +900,7 @@ static std::thread gInstaller;
 static std::string gPendingSearch;   // 도구를 받는 동안 기다리는 유튜브 검색어
 void act::installTools() {
     if (g.toolsBusy) return;
-    g.toolsBusy = true; g.toolsMsg = "준비 중…";
+    g.toolsBusy = true; g.toolsMsg = T("준비 중…");
     if (gInstaller.joinable()) gInstaller.join();
     gInstaller = std::thread([] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -905,8 +909,8 @@ void act::installTools() {
         CoUninitialize();
         postUi([ok, err] {
             g.toolsBusy = false; refreshTools();
-            g.toolsMsg = ok ? "설치 완료 · 유튜브 링크를 예약할 수 있어요" : err;
-            g.notify(ok ? "유튜브 도구 설치 완료" : err, 5);
+            g.toolsMsg = ok ? T("설치 완료 · 유튜브 링크를 예약할 수 있어요") : err;
+            g.notify(ok ? T("유튜브 도구 설치 완료") : err, 5);
             if (ok) { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.st == QueueItem::Failed && q.isUrl) { q.st = QueueItem::Waiting; q.err.clear(); } }
             const std::string q = gPendingSearch; gPendingSearch.clear();
             if (!q.empty() && g.yts.open) { if (ok) act::ytSearch(q); else { g.yts.busy = false; g.yts.msg = err; } }
@@ -917,7 +921,7 @@ void act::installTools() {
 static std::thread gFfInstaller;
 void act::installFfmpeg() {
     if (g.ffBusy) return;
-    g.ffBusy = true; g.ffMsg = "준비 중…";
+    g.ffBusy = true; g.ffMsg = T("준비 중…");
     if (gFfInstaller.joinable()) gFfInstaller.join();
     gFfInstaller = std::thread([] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -926,9 +930,9 @@ void act::installFfmpeg() {
         CoUninitialize();
         postUi([ok, err] {
             g.ffBusy = false; refreshTools();
-            g.ffMsg = ok ? "설치 완료 · 동영상 배경을 쓸 수 있어요" : err;
+            g.ffMsg = ok ? T("설치 완료 · 동영상 배경을 쓸 수 있어요") : err;
             appLog(ok ? "FFmpeg 설치 완료" : "FFmpeg 설치 실패: " + err);
-            g.notify(ok ? "FFmpeg 설치 완료" : err, 5);
+            g.notify(ok ? T("FFmpeg 설치 완료") : err, 5);
         });
     });
 }
@@ -943,7 +947,7 @@ static void joinUpd() { if (gUpdThread.joinable()) { if (gUpdBusy) gUpdThread.de
 void act::checkUpdate(bool manual) {
     auto& U = g.upd;
     if (gUpdBusy || U.state == App::UpdateUI::Downloading || U.state == App::UpdateUI::Ready) return;
-    U.state = App::UpdateUI::Checking; U.msg = "새 버전 확인 중…";
+    U.state = App::UpdateUI::Checking; U.msg = T("새 버전 확인 중…");
     joinUpd();
     gUpdBusy = true;
     gUpdThread = std::thread([manual] {
@@ -958,17 +962,17 @@ void act::checkUpdate(bool manual) {
                 if (manual) g.notify(err, 5);
                 return;
             }
-            gRel = r;
+            gRel = r; U.msgErr = false;
             U.latest = r.version; U.notes = r.notes; U.page = r.page; U.sizeMB = r.zipBytes / (1024.0 * 1024.0);
             if (upd::compareVersions(r.version, KARAENV_VERSION) > 0) {
                 U.state = App::UpdateUI::Available;
-                U.msg = "새 버전 " + r.version + "이 나왔어요";
+                U.msg = trf("새 버전 %s이 나왔어요", r.version.c_str());
                 appLog("새 버전 있음: " + r.version);
                 if (manual) U.popup = true;
-                else if (U.skipped != r.version) g.notify("KaraEnv " + r.version + " 업데이트가 있어요 · 왼쪽 아래 배지를 눌러 주세요", 6);
+                else if (U.skipped != r.version) g.notify(trf("KaraEnv %s 업데이트가 있어요 · 왼쪽 아래 배지를 눌러 주세요", r.version.c_str()), 6);
             } else {
                 U.state = App::UpdateUI::UpToDate;
-                U.msg = std::string("최신 버전이에요 (") + KARAENV_VERSION + ")";
+                U.msg = std::string(T("최신 버전이에요 (")) + KARAENV_VERSION + ")";
                 if (manual) g.notify(U.msg);
             }
         });
@@ -977,7 +981,7 @@ void act::checkUpdate(bool manual) {
 void act::installUpdate() {
     auto& U = g.upd;
     if (gUpdBusy || U.state != App::UpdateUI::Available || gRel.zipUrl.empty()) return;
-    U.state = App::UpdateUI::Downloading; U.msg = "받을 준비 중…";
+    U.state = App::UpdateUI::Downloading; U.msg = T("받을 준비 중…");
     joinUpd();
     gUpdBusy = true;
     const upd::Release r = gRel;
@@ -989,11 +993,11 @@ void act::installUpdate() {
         gUpdBusy = false;
         postUi([ok, staged, err, r] {
             auto& U = g.upd;
-            if (!ok) { U.state = App::UpdateUI::Available; U.msg = err; appLog("업데이트 받기 실패: " + err); g.notify(err, 6); return; }
+            if (!ok) { U.state = App::UpdateUI::Available; U.msg = err; U.msgErr = true; appLog("업데이트 받기 실패: " + err); g.notify(err, 6); return; }
             if (g.recording) stopRecording();   // 녹음 중이면 먼저 저장
             fs::path exe; std::string e2;
-            if (!upd::apply(staged, exe, e2)) { U.state = App::UpdateUI::Available; U.msg = e2; appLog("업데이트 적용 실패: " + e2); g.notify(e2, 6); return; }
-            U.state = App::UpdateUI::Ready; U.msg = "KaraEnv " + r.version + "로 다시 시작하는 중…";
+            if (!upd::apply(staged, exe, e2)) { U.state = App::UpdateUI::Available; U.msg = e2; U.msgErr = true; appLog("업데이트 적용 실패: " + e2); g.notify(e2, 6); return; }
+            U.state = App::UpdateUI::Ready; U.msg = trf("KaraEnv %s로 다시 시작하는 중…", r.version.c_str());
             appLog("업데이트 준비 완료 → 다시 시작: " + r.version);
             gRelaunch = exe;
             if (gHwnd) PostMessageW(gHwnd, WM_CLOSE, 0, 0);
@@ -1017,8 +1021,8 @@ void act::setKaraoke(bool on) {
     const bool wasRec = g.recording;
     g.karaoke = on;
     openAudio();   // 마이크를 포함해(또는 빼고) 장치를 다시 엶 — 반주는 그 자리에서 계속
-    g.notify(on ? (g.st.deviceOk ? "VOICE EFFECT APPLY 켜짐 · 마이크 소리에 효과를 입혀 내보내요" : "VOICE EFFECT APPLY를 켰지만 장치를 열지 못했어요 (설정 확인)")
-                : (wasRec ? "VOICE EFFECT APPLY 꺼짐 · 마이크를 닫았어요 (녹음은 멈췄어요)" : "VOICE EFFECT APPLY 꺼짐 · 마이크를 닫고 반주만 재생해요"), 3.0);
+    g.notify(on ? (g.st.deviceOk ? T("VOCAL EFFECT 켜짐 · 마이크 소리에 효과를 입혀 내보내요") : T("VOCAL EFFECT를 켰지만 장치를 열지 못했어요 (설정 확인)"))
+                : (wasRec ? T("VOCAL EFFECT 꺼짐 · 마이크를 닫았어요 (녹음은 멈췄어요)") : T("VOCAL EFFECT 꺼짐 · 마이크를 닫고 반주만 재생해요")), 3.0);
 }
 void act::applyOut2() { openOut2(); saveSettings(); }
 void act::resetHowl() { gVoice.howl.requestReset(); }
@@ -1177,7 +1181,7 @@ static void updateBgVideo() {
             bool isUrl = false;
             { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == g.song.queueId) isUrl = q.isUrl; }
             if (isUrl) fetchMissingVideo(g.song.queueId);
-            else g.bgVid.status = "영상이 없는 음악 파일이에요 (영상 파일을 넣으면 그 영상을 틀어요)";
+            else g.bgVid.status = T("영상이 없는 음악 파일이에요 (영상 파일을 넣으면 그 영상을 틀어요)");
         }
     }
     std::wstring ff; { std::lock_guard<std::mutex> lk(gToolsMx); ff = gTools.ffmpeg; }
@@ -1191,10 +1195,10 @@ static void updateBgVideo() {
         g.bgVid.tex = 0;
         if (gVidTex) releaseVidTex();
         if (!active && !vidBg) g.bgVid.status.clear();
-        else if (ff.empty()) g.bgVid.status = "FFmpeg가 필요해요 (설정 → 노래방 모드 배경에서 설치)";
-        else if (!active) g.bgVid.status = g.tj.bg == 9 && g.tj.bgVideo.empty() ? "동영상을 골라 주세요" : "노래방 모드에 들어가면 재생돼요";
-        else if (g.tj.on && g.tj.bg == 9 && g.tj.bgVideo.empty()) g.bgVid.status = "동영상을 골라 주세요";
-        else if (songVid && !g.song.loaded) g.bgVid.status = "곡을 재생하면 그 곡의 영상이 나와요";
+        else if (ff.empty()) g.bgVid.status = T("FFmpeg가 필요해요 (설정 → 노래방 모드 배경에서 설치)");
+        else if (!active) g.bgVid.status = g.tj.bg == 9 && g.tj.bgVideo.empty() ? T("동영상을 골라 주세요") : T("노래방 모드에 들어가면 재생돼요");
+        else if (g.tj.on && g.tj.bg == 9 && g.tj.bgVideo.empty()) g.bgVid.status = T("동영상을 골라 주세요");
+        else if (songVid && !g.song.loaded) g.bgVid.status = T("곡을 재생하면 그 곡의 영상이 나와요");
         return;
     }
     const double vt = sync ? std::max(0.0, g.song.posSec) : act::now() - openedAt;
@@ -1220,12 +1224,17 @@ static void loadTjBgImage() {
         CoUninitialize();
         postUi([ok, px = std::move(px), w, h, my]() mutable {
             if (my != gen.load()) return;
-            if (!ok) { g.bgImg.status = "사진을 읽지 못했어요"; return; }
+            if (!ok) { g.bgImg.status = T("사진을 읽지 못했어요"); return; }
             if (gBgImgSRV) { gBgImgSRV->Release(); gBgImgSRV = nullptr; }
             gBgImgSRV = makeSRV(px, w, h);
             g.bgImg.tex = (uint64_t)(uintptr_t)gBgImgSRV; g.bgImg.w = w; g.bgImg.h = h;
         });
     }).detach();
+}
+std::wstring fileFilter(const char* koLabel, const wchar_t* pattern) {
+    std::wstring f = W(T(koLabel)); f.push_back(L'\0'); f += pattern; f.push_back(L'\0');
+    f += W(T("모든 파일")); f.push_back(L'\0'); f += L"*.*"; f.push_back(L'\0'); f.push_back(L'\0');
+    return f;
 }
 static bool pickFile(const wchar_t* filter, std::wstring& out) {
     wchar_t file[MAX_PATH] = L"";
@@ -1236,8 +1245,8 @@ static bool pickFile(const wchar_t* filter, std::wstring& out) {
 }
 bool act::pickTjBgImage() {
     std::wstring src;
-    if (!pickFile(L"사진 (jpg, png, bmp, gif, webp, heic)\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic\0모든 파일\0*.*\0", src)) return false;
-    if (!thumbCheckImage(src)) { g.notify("사진을 읽지 못했어요"); return false; }
+    if (!pickFile(fileFilter(T("사진 (jpg, png, bmp, gif, webp, heic)"), L"*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.heic").c_str(), src)) return false;
+    if (!thumbCheckImage(src)) { g.notify(T("사진을 읽지 못했어요")); return false; }
     // 원본을 옮겨도 남도록 데이터 폴더의 backgrounds/ 에 복사 (예전에 복사해 둔 것은 지움)
     std::error_code ec;
     const fs::path dir = plat::dataDir() / L"backgrounds";
@@ -1245,20 +1254,20 @@ bool act::pickTjBgImage() {
     std::wstring ext = fs::path(src).extension().wstring(); for (auto& c : ext) c = towlower(c);
     const fs::path dst = dir / (L"bg_" + std::to_wstring((long long)GetTickCount64()) + ext);
     fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
-    if (ec) { g.notify("사진을 복사하지 못했어요"); return false; }
+    if (ec) { g.notify(T("사진을 복사하지 못했어요")); return false; }
     if (!g.tj.bgImage.empty()) { const fs::path old(W(g.tj.bgImage)); if (old.parent_path() == dir) fs::remove(old, ec); }
     g.tj.bgImage = U(dst.wstring());
     loadTjBgImage();
     saveSettings();
-    g.notify("노래방 모드 배경 사진을 바꿨어요");
+    g.notify(T("노래방 모드 배경 사진을 바꿨어요"));
     return true;
 }
 bool act::pickTjBgVideo() {
     std::wstring src;
-    if (!pickFile(L"동영상 (mp4, mov, mkv, webm, avi, wmv, m4v)\0*.mp4;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.m4v;*.flv;*.ts\0모든 파일\0*.*\0", src)) return false;
+    if (!pickFile(fileFilter(T("동영상 (mp4, mov, mkv, webm, avi, wmv, m4v)"), L"*.mp4;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.m4v;*.flv;*.ts").c_str(), src)) return false;
     g.tj.bgVideo = U(src);
     saveSettings();
-    g.notify(g.ffmpegFound ? "노래방 모드 배경 동영상을 골랐어요 (소리 없이 반복 재생)" : "동영상을 골랐어요 · 재생하려면 FFmpeg를 설치해 주세요");
+    g.notify(g.ffmpegFound ? T("노래방 모드 배경 동영상을 골랐어요 (소리 없이 반복 재생)") : T("동영상을 골랐어요 · 재생하려면 FFmpeg를 설치해 주세요"));
     return true;
 }
 
@@ -1293,26 +1302,27 @@ void applyUserThumb(int queueId, const std::string& u8path) {
     saveSettings();
     if (g.metaThumb.forId == queueId) act::metaThumbLoad(queueId);
     if (g.song.queueId == queueId && g.song.loaded) { releaseThumb(); thumbBegin(queueId, yt, u8path); }
-    g.notify(u8path.empty() ? "썸네일을 원래대로 되돌렸어요" : "썸네일을 바꿨어요");
+    g.notify(u8path.empty() ? T("썸네일을 원래대로 되돌렸어요") : T("썸네일을 바꿨어요"));
     cleanThumbCache();   // 바꾸기 전 썸네일 파일 정리
 }
 void act::setSongThumb(int queueId, const std::string& src) {
     if (src.empty()) { applyUserThumb(queueId, ""); return; }
     const std::wstring w = W(src);
-    if (!thumbCheckImage(w)) { g.notify("이미지를 읽지 못했어요 (jpg·png·bmp·gif·webp)"); return; }
+    if (!thumbCheckImage(w)) { g.notify(T("이미지를 읽지 못했어요 (jpg·png·bmp·gif·webp)")); return; }
     std::error_code ec;
     const fs::path dir = fs::path(cacheDirW()) / L"thumbs";
     fs::create_directories(dir, ec);
     std::wstring ext = fs::path(w).extension().wstring(); for (auto& c : ext) c = towlower(c);
     const fs::path dst = dir / (L"user_" + std::to_wstring(queueId) + L"_" + std::to_wstring((long long)GetTickCount64()) + ext);
     fs::copy_file(w, dst, fs::copy_options::overwrite_existing, ec);
-    if (ec) { g.notify("이미지를 복사하지 못했어요"); return; }
+    if (ec) { g.notify(T("이미지를 복사하지 못했어요")); return; }
     applyUserThumb(queueId, U(dst.wstring()));
 }
 bool act::pickImageFile(std::string& out) {
     wchar_t file[MAX_PATH] = L"";
     OPENFILENAMEW ofn{}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = GetActiveWindow();
-    ofn.lpstrFilter = L"이미지 (jpg, png, bmp, gif, webp)\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp\0모든 파일\0*.*\0";
+    const std::wstring filter = fileFilter(T("이미지 (jpg, png, bmp, gif, webp)"), L"*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp");
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH; ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return false;
     out = U(file);
@@ -1333,8 +1343,8 @@ void act::thumbSearch(int queueId, int source, const std::string& q0) {
     auto& S = g.ts;
     S.hits.clear(); S.forId = queueId; S.source = source; S.picking = false; S.pickIndex = -1;
     const int gen = ++S.gen;
-    if (q.empty()) { S.busy = false; S.msg = "가수와 제목을 입력하세요"; return; }
-    S.busy = true; S.msg = source == 0 ? "Apple Music에서 찾는 중…" : source == 1 ? "Deezer에서 찾는 중…" : "유튜브에서 찾는 중…";
+    if (q.empty()) { S.busy = false; S.msg = T("가수와 제목을 입력하세요"); return; }
+    S.busy = true; S.msg = source == 0 ? T("Apple Music에서 찾는 중…") : source == 1 ? T("Deezer에서 찾는 중…") : T("유튜브에서 찾는 중…");
     thumbSearchRun(gen, source, q, currentTools());
 }
 void act::thumbPick(int i) {
@@ -1378,15 +1388,15 @@ void act::ytSearch(const std::string& q0) {
     S.open = true; S.query = q;
     releaseSearchThumbs(); S.hits.clear();
     const int gen = ++S.gen; gYtsGen = gen;
-    if (q.empty()) { S.busy = false; S.msg = "검색할 제목이나 가수를 입력하세요"; return; }
+    if (q.empty()) { S.busy = false; S.msg = T("검색할 제목이나 가수를 입력하세요"); return; }
     const YtTools tools = currentTools();
     if (tools.ytdlp.empty()) {   // 처음 쓸 때: 도구를 받고 나서 이어서 검색
         gPendingSearch = q; S.busy = true;
-        S.msg = "유튜브 도구를 처음 한 번 받는 중이에요 (1~2분) · 끝나면 바로 검색해요";
+        S.msg = T("유튜브 도구를 처음 한 번 받는 중이에요 (1~2분) · 끝나면 바로 검색해요");
         act::installTools();
         return;
     }
-    S.busy = true; S.msg = "유튜브에서 찾는 중…";
+    S.busy = true; S.msg = T("유튜브에서 찾는 중…");
     std::thread([tools, q, gen] {
         std::vector<YtHit> hits; std::string err;
         const bool ok = ytSearch(tools, q, 15, hits, err, &gDlQuit);
@@ -1396,7 +1406,7 @@ void act::ytSearch(const std::string& q0) {
             S.busy = false;
             std::vector<std::string> ids;
             for (auto& h : hits) { App::YtSearchUI::Hit x; x.id = h.id; x.title = h.title; x.channel = h.channel; x.dur = h.dur; x.views = h.views; S.hits.push_back(x); ids.push_back(h.id); }
-            S.msg = !ok ? "검색하지 못했어요: " + err : hits.empty() ? "검색 결과가 없어요" : std::string();
+            S.msg = !ok ? T("검색하지 못했어요: ") + err : hits.empty() ? T("검색 결과가 없어요") : std::string();
             if (!ids.empty()) searchThumbs(gen, ids);
         });
     }).detach();
@@ -1521,6 +1531,70 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
+// =====================================================================  글꼴
+// 동봉 글꼴: fonts\NotoSansCJK-Regular.ttc / NotoSansCJK-Bold.ttc (Noto Sans CJK, SIL Open Font License 1.1)
+//  파일 하나에 일본어(0)·한국어(1)·중국어 간체(2)·번체(3) 얼굴이 들어 있어서, 한 번만 읽어 얼굴마다 씀
+//  동봉 글꼴에 없는 글자(일부 동유럽 문자·기호)만 Windows 기본 글꼴(Segoe UI, Segoe UI Symbol)로 채움
+//  fonts 폴더가 없으면 예전처럼 Windows 글꼴(맑은 고딕·Yu Gothic·Microsoft YaHei/JhengHei)로
+static std::vector<char> gFontData[2], gFallbackData[3];
+static bool readFileAll(const fs::path& p, std::vector<char>& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return out.size() > 1024;
+}
+static GuiFonts loadFonts(ImGuiIO& io) {
+    GuiFonts gf;
+    wchar_t winDir[MAX_PATH]; GetWindowsDirectoryW(winDir, MAX_PATH);
+    const fs::path sysFonts = fs::path(winDir) / L"Fonts";
+    const fs::path own = plat::dataDir() / L"fonts";
+    auto memFont = [&](std::vector<char>& buf, int faceNo, bool merge) {
+        ImFontConfig c; c.FontNo = faceNo; c.MergeMode = merge; c.FontDataOwnedByAtlas = false;
+        return io.Fonts->AddFontFromMemoryTTF(buf.data(), (int)buf.size(), 15.0f, &c);
+    };
+    const bool fb0 = readFileAll(sysFonts / L"segoeui.ttf", gFallbackData[0]);
+    const bool fb1 = readFileAll(sysFonts / L"segoeuib.ttf", gFallbackData[1]);
+    const bool fb2 = readFileAll(sysFonts / L"seguisym.ttf", gFallbackData[2]);
+    auto mergeFallback = [&](bool bold) {
+        if (bold ? fb1 : fb0) memFont(gFallbackData[bold ? 1 : 0], 0, true);
+        if (fb2) memFont(gFallbackData[2], 0, true);
+    };
+    if (readFileAll(own / L"NotoSansCJK-Regular.ttc", gFontData[0]) && readFileAll(own / L"NotoSansCJK-Bold.ttc", gFontData[1])) {
+        for (int w = 0; w < 2; ++w)
+            for (int face = 0; face < 4; ++face) {
+                ImFont* f = memFont(gFontData[w], face, false);
+                if (f) mergeFallback(w == 1);
+                gf.face[w][face] = f;
+            }
+        if (gf.face[0][1] && gf.face[1][1]) { appLog("글꼴: 동봉한 Noto Sans CJK"); return gf; }
+        appLog("글꼴: 동봉한 Noto Sans CJK를 읽지 못해 Windows 글꼴을 씀");
+    } else appLog("글꼴: fonts 폴더가 없어 Windows 글꼴을 씀");
+    // Windows 글꼴로 대신
+    const std::string fonts = U(sysFonts.wstring()) + "\\";
+    auto has = [&](const char* f) { std::error_code ec; return fs::exists(W(fonts + f), ec); };
+    ImFontConfig merge; merge.MergeMode = true;
+    auto add = [&](std::initializer_list<const char*> chain) -> ImFont* {   // 첫 글꼴 + 나머지 합치기
+        ImFont* f = nullptr;
+        for (const char* n : chain) {
+            if (!has(n)) continue;
+            if (!f) f = io.Fonts->AddFontFromFileTTF((fonts + n).c_str(), 15.0f);
+            else io.Fonts->AddFontFromFileTTF((fonts + n).c_str(), 15.0f, &merge);
+        }
+        return f;
+    };
+    gf.face[0][1] = add({"malgun.ttf", "seguisym.ttf", "YuGothM.ttc", "msyh.ttc"});
+    gf.face[1][1] = add({"malgunbd.ttf", "seguisym.ttf", "YuGothB.ttc", "msyhbd.ttc"});
+    gf.face[0][0] = add({"YuGothM.ttc", "meiryo.ttc", "msgothic.ttc", "malgun.ttf"});
+    gf.face[1][0] = add({"YuGothB.ttc", "meiryob.ttc", "msgothic.ttc", "malgunbd.ttf"});
+    gf.face[0][2] = add({"msyh.ttc", "malgun.ttf"});
+    gf.face[1][2] = add({"msyhbd.ttc", "malgunbd.ttf"});
+    gf.face[0][3] = add({"msjh.ttc", "malgun.ttf"});
+    gf.face[1][3] = add({"msjhbd.ttc", "malgunbd.ttf"});
+    if (!gf.face[0][1]) gf.face[0][1] = io.Fonts->AddFontDefault();
+    if (!gf.face[1][1]) gf.face[1][1] = gf.face[0][1];
+    return gf;
+}
+
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -1540,14 +1614,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     upd::cleanup();       // 지난 업데이트가 남긴 파일
     if (cmdLine && wcsstr(cmdLine, L"--updated")) {
         g.upd.justUpdated = true;
-        g.notify(std::string("KaraEnv ") + KARAENV_VERSION + "로 업데이트했어요", 6);
+        g.notify(trf("KaraEnv %s로 업데이트했어요", KARAENV_VERSION), 6);
         appLog(std::string("업데이트 완료: ") + KARAENV_VERSION);
     }
 
     // 오디오
     ma_context_config cc = ma_context_config_init();
     cc.threadPriority = ma_thread_priority_realtime;
-    if (ma_context_init(nullptr, 0, &cc, &gCtx) != MA_SUCCESS) { MessageBoxW(nullptr, L"오디오 시스템을 초기화할 수 없습니다.", L"KaraEnv", MB_ICONERROR); return 1; }
+    if (ma_context_init(nullptr, 0, &cc, &gCtx) != MA_SUCCESS) { MessageBoxW(nullptr, W(T("오디오 시스템을 초기화할 수 없습니다.")).c_str(), L"KaraEnv", MB_ICONERROR); return 1; }
     enumerateDevices();
     g.selIn = findByName(g.inDevs, dc.in, true);
     g.selOut = findByName(g.outDevs, dc.out, false);
@@ -1569,7 +1643,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     // 다크 타이틀바
     { BOOL dark = TRUE; HMODULE dw = LoadLibraryW(L"dwmapi.dll");
       if (dw) { auto f = (HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD))GetProcAddress(dw, "DwmSetWindowAttribute"); if (f) f(hwnd, 20, &dark, sizeof dark); } }
-    if (!createD3D(hwnd)) { MessageBoxW(nullptr, L"Direct3D 11을 초기화할 수 없습니다.", L"KaraEnv", MB_ICONERROR); return 1; }
+    if (!createD3D(hwnd)) { MessageBoxW(nullptr, W(T("Direct3D 11을 초기화할 수 없습니다.")).c_str(), L"KaraEnv", MB_ICONERROR); return 1; }
     ShowWindow(hwnd, SW_SHOWDEFAULT); UpdateWindow(hwnd);
     gDropTarget = new DropTarget(hwnd);
     RegisterDragDrop(hwnd, gDropTarget);
@@ -1582,28 +1656,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     io.IniFilename = nullptr;
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(gD3D, gCtxD3D);
-    wchar_t winDir[MAX_PATH]; GetWindowsDirectoryW(winDir, MAX_PATH);
-    const std::string fonts = U(std::wstring(winDir) + L"\\Fonts\\");
-    auto has = [&](const char* f) { std::error_code ec; return fs::exists(W(fonts + f), ec); };
-    ImFontConfig merge; merge.MergeMode = true;
-    // 한글(맑은 고딕) + 기호 + 일본어·중국어 가사용 대체 글꼴
-    auto mergeFallbacks = [&](bool boldFace) {
-        const char* list[] = {"seguisym.ttf", boldFace ? "YuGothB.ttc" : "YuGothM.ttc", boldFace ? "msyhbd.ttc" : "msyh.ttc"};
-        for (auto f : list) if (has(f)) io.Fonts->AddFontFromFileTTF((fonts + f).c_str(), 15.0f, &merge);
-    };
-    ImFont* reg = has("malgun.ttf") ? io.Fonts->AddFontFromFileTTF((fonts + "malgun.ttf").c_str(), 15.0f) : nullptr;
-    if (reg) mergeFallbacks(false);
-    ImFont* bold = has("malgunbd.ttf") ? io.Fonts->AddFontFromFileTTF((fonts + "malgunbd.ttf").c_str(), 15.0f) : nullptr;
-    if (bold) mergeFallbacks(true);
-    // 일본어 가사 전용 글꼴 (일본식 한자 모양): Yu Gothic Bold → Meiryo Bold → MS Gothic
-    ImFont* jp = nullptr;
-    for (const char* f : {"YuGothB.ttc", "meiryob.ttc", "YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"})
-        if (!jp && has(f)) jp = io.Fonts->AddFontFromFileTTF((fonts + f).c_str(), 15.0f);
-    if (jp && has("malgunbd.ttf")) io.Fonts->AddFontFromFileTTF((fonts + "malgunbd.ttf").c_str(), 15.0f, &merge);  // 한글 섞인 줄 대비
-    if (!reg) reg = io.Fonts->AddFontDefault();
-    if (!bold) bold = reg;
+    GuiFonts gf = loadFonts(io);
     float curScale = GetDpiForWindow(hwnd) / 96.0f;
-    guiSetup(reg, bold, jp, curScale);
+    guiSetup(gf, curScale);
 
     double lastSave = act::now();
     bool done = false;
@@ -1621,7 +1676,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
             gResizeW = gResizeH = 0; createRT();
         }
         const float sc = GetDpiForWindow(hwnd) / 96.0f * std::clamp(g.uiScale, 0.8f, 2.0f);   // 윈도우 배율 × 화면 크기 설정
-        if (std::fabs(sc - curScale) > 0.01f) { curScale = sc; guiSetup(reg, bold, jp, curScale); }
+        if (std::fabs(sc - curScale) > 0.01f) { curScale = sc; guiSetup(gf, curScale); }
         updateFrame();
         updateBgVideo();
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
