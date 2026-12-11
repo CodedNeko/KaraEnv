@@ -6,12 +6,6 @@
 </p>
 
 <p align="center">
-  <b>마이크에 바로 효과를 걸어 부르는 Windows 노래방</b><br>
-  리버브·에코 같은 보컬 효과를 거의 지연 없이 헤드폰으로 들려주고,<br>
-  유튜브나 내 파일을 반주로 틀어 노래방처럼 가사를 띄워 줍니다.
-</p>
-
-<p align="center">
   <a href="../../releases/latest"><b>다운로드</b></a> ·
   <a href="PRIVACY.md">개인정보 처리 안내</a> ·
   <a href="CODE_SIGNING_POLICY.md">Code signing policy</a> ·
