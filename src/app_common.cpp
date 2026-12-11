@@ -135,6 +135,7 @@ DeviceChoice loadSettings() {
     g.karaoke = false;
     g.autoNext = kv.count("autoNext") ? kv["autoNext"] == "1" : true;
     g.autoRecord = kv["autoRecord"] == "1";
+    if (kv.count("vocalSep")) g.sepMode = std::clamp(std::atoi(kv["vocalSep"].c_str()), 0, 2);
     if (kv.count("scoreMode")) g.scoreMode = std::clamp(std::atoi(kv["scoreMode"].c_str()), 0, 2);
     if (kv.count("lyricsStyle")) g.lyrics.style = std::clamp(std::atoi(kv["lyricsStyle"].c_str()), 0, 3);
     if (kv.count("lyricsRuby")) g.lyrics.rubyOn = kv["lyricsRuby"] == "1";
@@ -144,7 +145,7 @@ DeviceChoice loadSettings() {
     if (kv.count("tjLyrics")) g.tj.lyricsOn = kv["tjLyrics"] == "1";
     if (kv.count("kVideo")) g.kVideo = kv["kVideo"] == "1";
     if (kv.count("kLyrics")) g.kLyrics = kv["kLyrics"] == "1";
-    if (kv.count("tjBg2")) g.tj.bg = std::clamp(std::atoi(kv["tjBg2"].c_str()), 0, 14);
+    if (kv.count("tjBg2")) g.tj.bg = std::clamp(std::atoi(kv["tjBg2"].c_str()), 0, 15);
     else if (kv.count("tjBg")) { const int o = std::atoi(kv["tjBg"].c_str()); g.tj.bg = o == 4 ? 8 : (o >= 0 && o <= 3 ? o : 0); }   // 2.25: 4 사진, 5·6 동영상(없앰)
     if (kv.count("tjBgImage")) g.tj.bgImage = kv["tjBgImage"];
     if (kv.count("tjBgVideo")) g.tj.bgVideo = kv["tjBgVideo"];
@@ -171,10 +172,16 @@ DeviceChoice loadSettings() {
         if (f.size() >= 11) { it.userTitle = f[9]; it.userArtist = f[10]; }
         if (f.size() >= 12) it.userThumb = f[11];
         if (f.size() >= 13) it.mv = f[12] == "1";
+        if (f.size() >= 16) { it.sepPath = f[13]; it.sepKind = std::atoi(f[14].c_str()); it.useOrig = f[15] == "1"; }
         std::error_code ec;
         if (!it.videoPath.empty() && !fs::exists(plat::u8path(it.videoPath), ec)) it.videoPath.clear();
         it.st = (!it.audioPath.empty() && fs::exists(plat::u8path(it.audioPath), ec)) ? QueueItem::Ready : QueueItem::Waiting;
         if (!it.isUrl && it.st != QueueItem::Ready) { it.audioPath = it.source; it.st = QueueItem::Ready; }
+        // 보컬 분리: 만든 반주가 있으면 끝난 것, 하다가 껐으면 다시 (원본을 받아 둔 곡만)
+        if (it.sepKind > 0) {
+            if (!it.sepPath.empty() && fs::exists(plat::u8path(it.sepPath), ec)) it.sepState = QueueItem::SepDone;
+            else { it.sepPath.clear(); it.sepState = it.st == QueueItem::Ready ? QueueItem::SepWaiting : QueueItem::SepNone; }
+        }
         g.queue.push_back(it);
     }
     return d;
@@ -189,6 +196,7 @@ void saveSettings() {
     s += std::string("autoNext=") + (g.autoNext ? "1" : "0") + "\n";
     s += std::string("autoRecord=") + (g.autoRecord ? "1" : "0") + "\n";
     s += "scoreMode=" + std::to_string(g.scoreMode) + "\n";
+    s += "vocalSep=" + std::to_string(g.sepMode) + "\n";
     s += "lyricsStyle=" + std::to_string(g.lyrics.style) + "\nlyricsRuby=" + (g.lyrics.rubyOn ? "1" : "0") + "\nlyricsFuri=" + (g.lyrics.furiOn ? "1" : "0") + "\npitchGraph=" + (g.pitchGraphOn ? "1" : "0") + "\ntjLiveScore=" + (g.tj.liveScore ? "1" : "0") + "\ntjLyrics=" + (g.tj.lyricsOn ? "1" : "0") + "\nkVideo=" + (g.kVideo ? "1" : "0") + "\nkLyrics=" + (g.kLyrics ? "1" : "0") + "\ntjLyricsBig=" + std::to_string(g.tj.bigLyrics) + "\ntjBg2=" + std::to_string(g.tj.bg) + "\ntjBgImage=" + g.tj.bgImage + "\ntjBgVideo=" + g.tj.bgVideo + "\ntjBgDim=" + std::to_string(g.tj.bgDim) + "\nuiScale=" + std::to_string(g.uiScale) + "\ntheme=" + std::to_string(g.theme) + "\nlang=" + langCode(g.lang) + "\nlyricsIntro=" + (g.lyrics.introOn ? "1" : "0") + "\nlyricsAutoOnline=" + (g.lyrics.autoOnline ? "1" : "0") + "\nupdateCheck=" + (g.upd.autoCheck ? "1" : "0") + "\nupdateSkip=" + g.upd.skipped +
          "\nlyricsScale=" + std::to_string(g.lyrics.scale) + "\nlyricsCustom=" + (g.lyrics.customColors ? "1" : "0") + "\n";
     { char b[80]; snprintf(b, sizeof b, "lyricsColors=%08x,%08x,%08x,%08x\n", g.lyrics.colors[0], g.lyrics.colors[1], g.lyrics.colors[2], g.lyrics.colors[3]); s += b; }
@@ -200,7 +208,8 @@ void saveSettings() {
             s += "queue=" + std::string(q.isUrl ? "1" : "0") + "\t" + clean(q.title) + "\t" + clean(q.source) + "\t" +
                  clean(q.st == QueueItem::Ready ? q.audioPath : "") + "\t" + clean(q.st == QueueItem::Ready ? q.videoPath : "") + "\t" +
                  clean(q.ytId) + "\t" + clean(q.metaArtist) + "\t" + clean(q.metaTrack) + "\t" + clean(q.uploader) + "\t" +
-                 clean(q.userTitle) + "\t" + clean(q.userArtist) + "\t" + clean(q.userThumb) + "\t" + (q.mv ? "1" : "0") + "\n";
+                 clean(q.userTitle) + "\t" + clean(q.userArtist) + "\t" + clean(q.userThumb) + "\t" + (q.mv ? "1" : "0") + "\t" +
+                 clean(q.sepState == QueueItem::SepDone ? q.sepPath : "") + "\t" + std::to_string(q.sepState == QueueItem::SepFailed ? 0 : q.sepKind) + "\t" + (q.useOrig ? "1" : "0") + "\n";
         }
     }
     writeFile(plat::dataDir() / "KaraEnv.ini", s);

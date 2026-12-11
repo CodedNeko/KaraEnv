@@ -53,6 +53,7 @@ void appLog(const std::string& msg);   // japanese_win.cpp
 #include "winapp.h"
 #include "updater.h"
 #include "../katakana.h"
+#include "../vocal_sep.h"
 #include "../version.h"
 #include "../i18n.h"
 
@@ -439,10 +440,11 @@ static void loadSong(const QueueItem& it, double startSec = 0) {
     if (gLoader.joinable()) gLoader.join();
     gLoaderCancel = false;
     g.song.loading = true; g.song.loadMsg = T("불러오는 중: ") + it.displayTitle();
-    const std::wstring audio = W(it.audioPath);
+    std::wstring audio = W(it.playPath());   // 보컬을 뺀 반주가 있으면 그것 (원본은 그대로 둠)
+    { std::error_code ec; if (!fs::exists(audio, ec)) audio = W(it.audioPath); }
     std::wstring video = W(it.videoPath);
     if (video.empty() && !it.isUrl) {   // 영상 파일로 넣은 곡은 그 파일의 영상을 씀 (FFmpeg)
-        std::wstring ext = fs::path(audio).extension().wstring(); for (auto& c : ext) c = towlower(c);
+        std::wstring ext = fs::path(W(it.audioPath)).extension().wstring(); for (auto& c : ext) c = towlower(c);
         for (const wchar_t* v : {L".mp4", L".mkv", L".webm", L".mov", L".avi", L".m4v", L".wmv", L".flv", L".ts", L".mpg", L".mpeg"}) if (ext == v) video = audio;
     }
     gCurAudio = audio;
@@ -623,6 +625,12 @@ struct DropTarget : IDropTarget {
 static DropTarget* gDropTarget = nullptr;
 static std::atomic<bool> gDlCancelJob{false};   // 받는 중인 항목을 지우면 그 다운로드만 취소
 static std::atomic<int> gDlJobId{-1};
+// 보컬 분리 작업 (sepLoop)
+static std::thread gSep;
+static std::atomic<bool> gSepCancelJob{false}, gSepInstalling{false};
+static std::mutex gSepInstallMx;   // 설정에서 받기 · 분리 작업에서 받기가 겹치지 않게
+static void refreshSepTools();
+static std::atomic<int> gSepJobId{-1};
 // ------------------------------------------------------------------ 캐시 정리
 // 유튜브 ID: 받은 정보 → 캐시 파일 이름 → 링크 순서로
 static std::string itemYtId(const QueueItem& q) {
@@ -724,6 +732,7 @@ void act::removeQueue(int id) {
         std::lock_guard<std::mutex> lk(g.qmx);
         for (auto& q : g.queue) if (q.id == id) {
             if (q.st == QueueItem::Downloading && gDlJobId.load() == id) gDlCancelJob = true;
+            if (q.sepState == QueueItem::SepRunning && gSepJobId.load() == id) gSepCancelJob = true;
             ytId = itemYtId(q); userThumb = q.userThumb;
         }
         g.queue.erase(std::remove_if(g.queue.begin(), g.queue.end(), [&](const QueueItem& q) { return q.id == id; }), g.queue.end());
@@ -830,6 +839,13 @@ static std::mutex gToolsMx;
 
 static fs::path toolsDir() { return plat::dataDir() / L"tools"; }
 YtTools currentTools() { std::lock_guard<std::mutex> lk(gToolsMx); return gTools; }
+static void refreshSepTools() {
+    const std::wstring t = toolsDir().wstring();
+    std::error_code ec;
+    auto big = [&](const std::wstring& p, uintmax_t min) { const uintmax_t n = fs::file_size(p, ec); return !ec && n > min; };
+    g.sepOrtFound = big(sepOrtDll(t), 5000000); g.sepModelFound = big(sepModelPath(t), 60000000);
+    g.sepAiReady = g.sepOrtFound && g.sepModelFound;
+}
 static void refreshTools() {
     YtTools t = ytFindTools(toolsDir().wstring());
     { std::lock_guard<std::mutex> lk(gToolsMx); gTools = t; }
@@ -907,17 +923,148 @@ static void downloadLoop() {
                 q.st = QueueItem::Ready; q.title = r.title; q.audioPath = r.audioPath; q.progress = 1;
                 if (!r.videoPath.empty()) q.videoPath = r.videoPath;
                 q.ytId = r.id; q.metaArtist = r.artist; q.metaTrack = r.track; q.uploader = r.uploader;
+                if (g.sepMode > 0) { q.sepKind = g.sepMode; q.sepState = QueueItem::SepWaiting; q.sepProgress = 0; q.sepPath.clear(); q.useOrig = false; }
             }
             else { q.st = QueueItem::Failed; q.err = err.size() > 80 ? err.substr(0, 80) : err; }
         });
         if (ok) {
-            const int id = job.id;
-            postUi([id] { saveSettings(); if (!g.song.loaded && !g.song.loading) act::playQueue(id); });
+            const int id = job.id; const bool sepNext = g.sepMode > 0;
+            // 보컬 분리를 할 곡은 분리를 마친 뒤에 자동으로 틂 (sepLoop)
+            postUi([id, sepNext] { saveSettings(); if (!sepNext && !g.song.loaded && !g.song.loading) act::playQueue(id); });
         }
     }
     CoUninitialize();
 }
+// ---------------------------------------------------------------- 보컬 분리: 받은 원본은 두고 반주 파일을 따로 만듦
+static void sepLoop() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::unique_ptr<vsep::MdxSeparator> mdx;
+    while (!gDlQuit) {
+        QueueItem job; bool have = false, moreAi = false;
+        {
+            std::lock_guard<std::mutex> lk(g.qmx);
+            for (auto& q : g.queue)
+                if (q.st == QueueItem::Ready && q.sepState == QueueItem::SepWaiting && !q.audioPath.empty()) { job = q; have = true; break; }
+        }
+        if (!have) {
+            if (mdx) mdx.reset();   // 할 일이 없으면 AI 모델을 내려 메모리를 비움
+            for (int i = 0; i < 6 && !gDlQuit; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
+        auto update = [&](std::function<void(QueueItem&)> f) {
+            std::lock_guard<std::mutex> lk(g.qmx);
+            for (auto& q : g.queue) if (q.id == job.id) f(q);
+        };
+        gSepCancelJob = false; gSepJobId = job.id;
+        update([](QueueItem& q) { q.sepState = QueueItem::SepRunning; q.sepProgress = 0; q.sepStage = T("보컬 분리 준비"); q.sepErr.clear(); });
+        const auto t0 = std::chrono::steady_clock::now();
+        std::string err; bool ok = true;
+        const std::wstring tdir = toolsDir().wstring();
+        if (job.sepKind == 2) {   // AI: 처음이면 ONNX Runtime · 모델을 받음
+            std::lock_guard<std::mutex> ilk(gSepInstallMx);
+            if (!sepAiInstalled(tdir) || !sepVcRuntimeOk()) {
+                gSepInstalling = true;
+                postUi([] { g.sepBusy = true; });
+                ok = sepInstallAi(tdir, [&](const std::string& m) { update([&](QueueItem& q) { q.sepStage = m; }); postUi([m] { g.sepMsg = m; }); }, err);
+                gSepInstalling = false;
+                postUi([ok, err] { g.sepBusy = false; refreshSepTools(); g.sepMsg = ok ? std::string(T("AI 보컬 분리 준비 완료")) : err; });
+            }
+            if (ok && !mdx) {
+                update([](QueueItem& q) { q.sepStage = T("AI 모델 불러오는 중"); });
+                mdx = std::make_unique<vsep::MdxSeparator>();
+                if (!mdx->load(U(sepOrtDll(tdir)), U(sepModelPath(tdir)), err)) { mdx.reset(); ok = false; }
+            }
+        }
+        std::vector<float> pcm; uint64_t frames = 0;
+        if (ok && !gSepCancelJob) {
+            update([](QueueItem& q) { q.sepStage = T("음원 읽는 중"); });
+            ok = decodeAudioFile(W(job.audioPath), 44100, pcm, frames, err, &gSepCancelJob);
+        }
+        auto prog = [&](float p) { update([&](QueueItem& q) { q.sepProgress = p; q.sepStage = job.sepKind == 2 ? T("AI 보컬 분리") : T("보컬 분리 중"); }); };
+        if (ok && !gSepCancelJob && job.sepKind == 1) {
+            // 좌우가 거의 같은(모노) 음원은 가운데 소리를 빼면 반주까지 거의 다 사라짐 → 원본 유지
+            double sl = 0, sr = 0, slr = 0;
+            for (uint64_t i = 0; i < frames; i += 4) { const double l = pcm[2 * i], r = pcm[2 * i + 1]; sl += l * l; sr += r * r; slr += l * r; }
+            const double corr = (sl > 0 && sr > 0) ? slr / std::sqrt(sl * sr) : 1.0;
+            if (corr > 0.985) { ok = false; err = T("좌우 소리가 거의 같은(모노) 음원이라 빠른 방법으로는 보컬만 뺄 수 없어요. AI 보컬 분리를 써 보세요"); }
+            else ok = vsep::centerCut(pcm, frames, 44100, prog, &gSepCancelJob);
+        } else if (ok && !gSepCancelJob && job.sepKind == 2) {
+            std::vector<float> out;
+            ok = mdx->run(pcm, frames, out, prog, &gSepCancelJob, err);
+            if (ok) pcm.swap(out);
+        }
+        if (gDlQuit) break;
+        if (gSepCancelJob.exchange(false)) { gSepJobId = -1; continue; }   // 목록에서 지운 곡
+        std::string outPath;
+        if (ok) {
+            update([](QueueItem& q) { q.sepStage = T("반주 저장 중"); });
+            const fs::path src = plat::u8path(job.audioPath);
+            const fs::path dst = fs::path(cacheDirW()) / (src.stem().wstring() + (job.sepKind == 2 ? L".novocal-ai.wav" : L".novocal-fast.wav"));
+            ok = vsep::writeWav16(U(dst.wstring()), pcm, frames, 44100);
+            if (ok) outPath = U(dst.wstring()); else err = T("반주 파일을 저장하지 못했어요");
+        }
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        appLog(std::string("보컬 분리 ") + (job.sepKind == 2 ? "AI" : "빠름") + (ok ? " 완료 " : " 실패 ") + std::to_string((int)took) + "초 · " + (ok ? outPath : err));
+        gSepJobId = -1;
+        update([&](QueueItem& q) {
+            if (ok) { q.sepState = QueueItem::SepDone; q.sepPath = outPath; q.sepProgress = 1; q.useOrig = false; }
+            else { q.sepState = QueueItem::SepFailed; q.sepErr = err; }
+            q.sepStage.clear();
+        });
+        {   // 다음에도 AI 작업이 있으면 모델을 그대로 둠
+            std::lock_guard<std::mutex> lk(g.qmx);
+            for (auto& q : g.queue) if (q.sepState == QueueItem::SepWaiting && q.sepKind == 2) moreAi = true;
+        }
+        if (!moreAi && mdx) mdx.reset();
+        const int id = job.id;
+        postUi([id, ok, err] {
+            saveSettings();
+            if (g.song.queueId == id && g.song.loaded) { if (ok) { reloadCurrentSong(); g.notify(T("보컬을 뺀 반주로 바꿨어요"), 4); } }
+            else if (!g.song.loaded && !g.song.loading) act::playQueue(id);   // 기다리던 곡: 반주(실패하면 원본)로 시작
+            if (!ok) g.notify(T("보컬 분리 실패 · 원본으로 틀어요: ") + err, 6);
+        });
+    }
+    CoUninitialize();
+}
+void act::setQueueOrig(int id, bool orig) {
+    bool cur = false;
+    {
+        std::lock_guard<std::mutex> lk(g.qmx);
+        for (auto& q : g.queue) if (q.id == id && q.sepState == QueueItem::SepDone) { q.useOrig = orig; cur = g.song.queueId == id && g.song.loaded; }
+    }
+    saveSettings();
+    if (cur) { reloadCurrentSong(); g.notify(orig ? T("원본(보컬 있음)으로 틀어요") : T("보컬을 뺀 반주로 틀어요")); }
+}
+void act::retrySep(int id) {
+    std::lock_guard<std::mutex> lk(g.qmx);
+    for (auto& q : g.queue)
+        if (q.id == id && q.st == QueueItem::Ready && q.sepState != QueueItem::SepRunning) {
+            if (q.sepKind == 0) q.sepKind = g.sepMode > 0 ? g.sepMode : 1;
+            q.sepState = QueueItem::SepWaiting; q.sepErr.clear(); q.sepProgress = 0;
+        }
+}
+
 static std::thread gInstaller;
+void act::installSepAi() {
+    if (g.sepBusy || gSepInstalling) return;
+    g.sepBusy = true; g.sepMsg = T("준비 중…");
+    std::thread([] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::string err; bool ok;
+        {
+            std::lock_guard<std::mutex> ilk(gSepInstallMx);
+            gSepInstalling = true;
+            ok = sepInstallAi(toolsDir().wstring(), [](const std::string& m) { postUi([m] { g.sepMsg = m; }); }, err);
+            gSepInstalling = false;
+        }
+        CoUninitialize();
+        postUi([ok, err] {
+            g.sepBusy = false; refreshSepTools();
+            g.sepMsg = ok ? std::string(T("AI 보컬 분리 준비 완료")) : err;
+            g.notify(ok ? T("AI 보컬 분리 파일 준비 완료") : err, 5);
+        });
+    }).detach();
+}
 static std::string gPendingSearch;   // 도구를 받는 동안 기다리는 유튜브 검색어
 void act::installTools() {
     if (g.toolsBusy) return;
@@ -1664,6 +1811,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     openAudio();
     refreshTools();
     gDl = std::thread(downloadLoop);
+    gSep = std::thread(sepLoop);
+    refreshSepTools();
 
     // 창
     WNDCLASSEXW wc = {sizeof wc, CS_CLASSDC, WndProc, 0, 0, hInst, LoadIconW(hInst, L"IDI_APP"), LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"KaraEnv", nullptr};
@@ -1691,6 +1840,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(gD3D, gCtxD3D);
     GuiFonts gf = loadFonts(io);
+    gf.logo = guiAddLogoFont();
     float curScale = GetDpiForWindow(hwnd) / 96.0f;
     guiSetup(gf, curScale);
 
@@ -1709,7 +1859,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
             gSwap->ResizeBuffers(0, gResizeW, gResizeH, DXGI_FORMAT_UNKNOWN, 0);
             gResizeW = gResizeH = 0; createRT();
         }
-        const float sc = GetDpiForWindow(hwnd) / 96.0f * std::clamp(g.uiScale, 0.8f, 2.0f);   // 윈도우 배율 × 화면 크기 설정
+        float sc = GetDpiForWindow(hwnd) / 96.0f * std::clamp(g.uiScale, 0.8f, 2.0f);   // 윈도우 배율 × 화면 크기 설정
+        { RECT cr; if (GetClientRect(hwnd, &cr)) sc = guiFitScale(sc, (float)(cr.right - cr.left), (float)(cr.bottom - cr.top)); }   // 창이 작으면 겹치지 않게 줄임
+        sc = std::floor(sc * 50.0f + 0.01f) / 50.0f;   // 창 크기를 끄는 동안 글꼴을 너무 자주 다시 만들지 않게 (2% 단위)
         if (std::fabs(sc - curScale) > 0.01f) { curScale = sc; guiSetup(gf, curScale); }
         updateFrame();
         updateBgVideo();
@@ -1735,6 +1887,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     gLoaderCancel = true;
     if (gLoader.joinable()) gLoader.join();
     if (gDl.joinable()) gDl.join();
+    gSepCancelJob = true;
+    if (gSep.joinable()) { if (gSepInstalling) gSep.detach(); else gSep.join(); }   // AI 파일을 받는 중이면 기다리지 않음
     if (gInstaller.joinable()) gInstaller.join();
     if (gFfInstaller.joinable()) { if (g.ffBusy) gFfInstaller.detach(); else gFfInstaller.join(); }   // 받는 중이면 기다리지 않음
     joinUpd();

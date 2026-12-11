@@ -26,6 +26,15 @@ struct QueueItem {
     bool videoFetching = false;          // 영상만 따로 받는 중
     bool mv = false;                     // '뮤직 비디오': 켜 두면 이 곡은 기본·노래방 모드 모드 모두 배경에 영상을 틂
     std::string userThumb;               // 사용자가 고른 썸네일 (cache/thumbs 안에 복사한 이미지, UTF-8 경로)
+    // 보컬 분리: 받은 원본(audioPath)은 그대로 두고, 보컬을 뺀 반주를 sepPath 에 따로 만듦
+    enum SepState { SepNone = 0, SepWaiting, SepRunning, SepDone, SepFailed };
+    int sepKind = 0;                     // 1 가운데 소리 빼기(빠름), 2 AI 보컬 분리
+    int sepState = SepNone;
+    float sepProgress = 0;
+    std::string sepPath, sepStage, sepErr;
+    bool useOrig = false;                // 분리했어도 원본으로 틀기
+    // 실제로 틀 파일: 분리를 마쳤고 원본으로 돌리지 않았으면 반주, 아니면 원본
+    const std::string& playPath() const { return (sepState == SepDone && !useOrig && !sepPath.empty()) ? sepPath : audioPath; }
     bool hasUserMeta() const { return !userTitle.empty() || !userArtist.empty(); }
     std::string displayTitle() const {   // 목록·위쪽 막대에 보일 이름
         if (hasUserMeta()) return userArtist.empty() ? userTitle : userTitle.empty() ? userArtist : userArtist + " - " + userTitle;
@@ -175,6 +184,10 @@ struct App {
     bool ytdlpFound = false, denoFound = false, toolsBusy = false;
     std::string toolsMsg;
     bool ffmpegFound = false, ffBusy = false;   // FFmpeg: TJ 동영상 배경용 영상 코덱
+    int sepMode = 0;                            // 내려받은 곡 보컬 분리: 0 안 함, 1 가운데 소리 빼기(빠름), 2 AI 보컬 분리(고음질)
+    bool sepAiReady = false;                    // AI 보컬 분리에 필요한 파일(ONNX Runtime · 모델)이 있음
+    bool sepOrtFound = false, sepModelFound = false, sepBusy = false;   // 설정 > 유튜브 도구 표시용
+    std::string sepMsg;
     std::string ffMsg;
 
     // 프로그램 업데이트 (GitHub 최신 릴리스)
@@ -218,6 +231,8 @@ void playQueue(int id);
 void removeQueue(int id);
 void moveQueue(int id, int dir);
 void setQueueMV(int id, bool on);   // 예약 곡 '뮤직 비디오' 체크
+void setQueueOrig(int id, bool orig);   // 보컬을 뺀 곡을 원본으로 / 다시 반주로
+void retrySep(int id);                  // 보컬 분리 다시 시도
 void togglePlay();
 void stopSong();
 void nextSong();
@@ -267,6 +282,7 @@ void skipUpdate();               // 이 버전은 알리지 않기
 void openReleasePage();
 // 기타
 void installTools();
+void installSepAi();   // AI 보컬 분리 파일(ONNX Runtime · 모델) 받기
 void resetHowl();
 void tapTempo();
 void setTjMode(bool on);

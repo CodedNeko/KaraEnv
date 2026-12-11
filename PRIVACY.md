@@ -10,6 +10,7 @@ KaraEnv connects to the following services only to provide features you use. No 
 | A song starts playing and no saved lyrics exist for it | [LRCLIB](https://lrclib.net) (public lyrics database) and, for YouTube songs, the video's YouTube subtitles | The song's title, artist and length |
 | You open "썸네일 찾기" (find cover image) | Apple iTunes Search API, Deezer API | The title/artist words you search for |
 | You use YouTube for the first time, or press "도구 설치 / 업데이트" or "FFmpeg 설치" | GitHub (official yt-dlp, Deno and FFmpeg release downloads) | A normal file download request |
+| You use AI vocal removal for the first time, or press "AI 분리 파일 받기" | PyPI (`files.pythonhosted.org`, the official ONNX Runtime package), GitHub (the UVR model release) and, only if missing, Microsoft (`aka.ms`, Visual C++ Runtime installer) | A normal file download request |
 | KaraEnv starts (update check, can be turned off), or you press "업데이트 확인" / "지금 업데이트" | GitHub API (`api.github.com/repos/CodedNeko/KaraEnv/releases/latest`) and the KaraEnv release files on GitHub | A request for the latest release information (the app's name and version in the User-Agent header). Nothing about you, your songs or your settings |
 
 These services receive your IP address as part of any internet request and handle it under their own privacy policies. KaraEnv does not use any of them to identify you.
@@ -32,6 +33,7 @@ KaraEnv에는 계정, 사용 통계 수집, 광고가 없습니다. 마이크 �
 | 저장된 가사가 없는 곡을 재생하기 시작할 때 | [LRCLIB](https://lrclib.net) 공개 가사 데이터베이스, 유튜브 곡은 그 영상의 자막 | 곡 제목·가수·길이 |
 | "썸네일 찾기"를 열었을 때 | Apple iTunes 검색 API, Deezer API | 검색한 제목·가수 |
 | 처음 유튜브를 쓸 때, "도구 설치/업데이트"나 "FFmpeg 설치"를 누를 때 | GitHub (yt-dlp·Deno·FFmpeg 공식 릴리스 받기) | 일반 파일 받기 요청 |
+| AI 보컬 분리를 처음 쓸 때, "AI 분리 파일 받기"를 누를 때 | PyPI(`files.pythonhosted.org`, ONNX Runtime 공식 패키지), GitHub(UVR 모델 릴리스), 없을 때만 Microsoft(`aka.ms`, Visual C++ 런타임 설치 파일) | 일반 파일 받기 요청 |
 | 프로그램을 켤 때(끌 수 있음), "업데이트 확인"·"지금 업데이트"를 누를 때 | GitHub API (`api.github.com/repos/CodedNeko/KaraEnv/releases/latest`)와 GitHub의 KaraEnv 릴리스 파일 | 최신 릴리스 정보 요청 (User-Agent에 앱 이름과 버전). 사용자·곡·설정에 관한 정보는 보내지 않음 |
 
 인터넷 요청에는 IP 주소가 함께 전달되며, 각 서비스는 자체 개인정보 처리방침에 따라 다룹니다. KaraEnv는 이를 사용자를 식별하는 데 쓰지 않습니다.

@@ -528,7 +528,21 @@ static void drawTjBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, int bg, bool pr
     }
     drawBgStyle(dl, a, b, (bg >= 0 && bg <= 7) || (bg >= 11 && bg <= 14) ? bg : 0, t);
 }
-static void background(ImDrawList* dl, ImVec2 a, ImVec2 b, float, float) { drawTjBackground(dl, a, b, g.songMV ? 10 : g.tj.bg, false); }   // '뮤직 비디오' 곡은 그 곡의 영상
+// 배경 '랜덤'(15): 곡이 바뀔 때마다 그린 배경 12가지(+ 고른 사진)에서 하나를 고름 (바로 앞과 겹치지 않게)
+static int bgNow() {
+    if (g.tj.bg != 15) return g.tj.bg;
+    static int lastQ = -2, pick = -1;
+    static std::mt19937 rng{std::random_device{}()};
+    if (pick < 0 || g.song.queueId != lastQ) {
+        lastQ = g.song.queueId;
+        std::vector<int> pool = {0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14};
+        if (g.bgImg.tex) pool.push_back(8);
+        pool.erase(std::remove(pool.begin(), pool.end(), pick), pool.end());
+        pick = pool[std::uniform_int_distribution<int>(0, (int)pool.size() - 1)(rng)];
+    }
+    return pick;
+}
+static void background(ImDrawList* dl, ImVec2 a, ImVec2 b, float, float) { drawTjBackground(dl, a, b, g.songMV ? 10 : bgNow(), false); }   // '뮤직 비디오' 곡은 그 곡의 영상
 
 // ---------------------------------------------------------------- 제목 카드
 static void titleCard(ImDrawList* dl, ImVec2 o, float W, float H, float al, const SongInfo& si, const std::string& tagOverride, bool loading, bool idle = false) {
@@ -604,20 +618,16 @@ static void titleCard(ImDrawList* dl, ImVec2 o, float W, float H, float al, cons
     }
     {   // 왼쪽 아래 작은 표시
         const float bs = H * 0.03f, x = o.x + W * 0.14f, y = o.y + H * 0.815f;
-        dl->AddCircleFilled(ImVec2(x + bs * 0.6f, y + bs * 0.55f), bs * 0.6f, A(IM_COL32(255, 255, 255, 230)), 32);
-        DrawIcon(dl, IC_MIC, ImVec2(x + bs * 0.6f, y + bs * 0.6f), bs * 0.38f, A(IM_COL32(20, 12, 30, 255)), bs * 0.06f / S);
-        dl->AddText(FB, bs, ImVec2(x + bs * 1.5f, y), A(IM_COL32(255, 255, 255, 230)), "KaraEnv");
+        DrawLogoLockup(dl, x, y + bs * 0.55f, bs * 1.25f, IM_COL32(255, 255, 255, 235), al);
     }
     // 아래 오른쪽: 로고 자리 (KaraEnv)
     const ImVec2 q0(o.x + W * 0.545f, o.y + H * 0.585f), q1(o.x + W * 0.865f, o.y + H * 0.885f);
     dl->AddRectFilled(q0, q1, A(IM_COL32(4, 4, 6, 238)));
     {
-        const float bs = H * 0.062f, cy = (q0.y + q1.y) / 2;
-        const float ws = FB->CalcTextSizeA(bs, FLT_MAX, 0, "KaraEnv").x, r = bs * 0.62f;
-        const float total = r * 2 + bs * 0.4f + ws, x = (q0.x + q1.x) / 2 - total / 2;
-        dl->AddCircleFilled(ImVec2(x + r, cy), r, A(IM_COL32(255, 255, 255, 255)), 48);
-        DrawIcon(dl, IC_MIC, ImVec2(x + r, cy + r * 0.1f), r * 0.62f, A(IM_COL32(10, 10, 12, 255)), r * 0.09f / S);
-        dl->AddText(FB, bs, ImVec2(x + r * 2 + bs * 0.4f, cy - bs * 0.62f), A(IM_COL32_WHITE), "KaraEnv");
+        const float ms = H * 0.075f, cy = (q0.y + q1.y) / 2 - H * 0.012f;
+        const float total = DrawLogoLockup(dl, 0, 0, ms, 0, 1, true), x = (q0.x + q1.x) / 2 - total / 2;
+        DrawLogoLockup(dl, x, cy, ms, IM_COL32_WHITE, al);
+        dl->AddRect(ImVec2(x, cy - ms / 2), ImVec2(x + ms, cy + ms / 2), A(IM_COL32(255, 255, 255, 26)), 58 * ms / 256, 0, std::max(1.0f, ms * 0.012f));
         const float ss = H * 0.022f;
         textC(dl, F, ss, (q0.x + q1.x) / 2, q1.y - ss * 2.2f, loading ? g.song.loadMsg : std::string(T("실시간 보컬 이펙트 노래방")), A(IM_COL32(170, 170, 178, 255)));
     }

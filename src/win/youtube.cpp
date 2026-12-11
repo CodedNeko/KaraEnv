@@ -6,6 +6,8 @@
 
 #include <windows.h>
 #include <urlmon.h>
+#include <shellapi.h>
+#include <winver.h>
 #include <wininet.h>
 
 #include <algorithm>
@@ -13,6 +15,8 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+// 없는 파일이면 0 (fs::file_size 는 오류일 때 아주 큰 값을 돌려줌)
+static uintmax_t fsize(const fs::path& p) { std::error_code ec; const uintmax_t n = fs::file_size(p, ec); return ec ? 0 : n; }
 
 static std::string u8(const std::wstring& w) {
     if (w.empty()) return {};
@@ -164,7 +168,7 @@ bool ytInstallTools(const std::wstring& toolsDir, std::function<void(const std::
     status(T("yt-dlp 받는 중…"));
     const fs::path ytTmp = d / L"yt-dlp.exe.download";
     HRESULT hr = URLDownloadToFileW(nullptr, L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", ytTmp.c_str(), 0, nullptr);
-    if (FAILED(hr) || fs::file_size(ytTmp, ec) < 1000000) { err = T("yt-dlp 다운로드 실패 (인터넷 연결 확인)"); fs::remove(ytTmp, ec); return false; }
+    if (FAILED(hr) || fsize(ytTmp) < 1000000) { err = T("yt-dlp 다운로드 실패 (인터넷 연결 확인)"); fs::remove(ytTmp, ec); return false; }
     fs::rename(ytTmp, d / L"yt-dlp.exe", ec);
     if (ec) { fs::remove(d / L"yt-dlp.exe", ec); fs::rename(ytTmp, d / L"yt-dlp.exe", ec); }
     status(T("Deno 받는 중…"));
@@ -232,7 +236,7 @@ bool ffInstall(const std::wstring& toolsDir, std::function<void(const std::strin
     status(T("FFmpeg 받는 중…"));
     DlProgress cb; cb.status = status;
     HRESULT hr = URLDownloadToFileW(nullptr, L"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", zip.c_str(), 0, &cb);
-    if (FAILED(hr) || fs::file_size(zip, ec) < 5000000) { err = T("FFmpeg 다운로드 실패 (인터넷 연결 확인)"); fs::remove(zip, ec); return false; }
+    if (FAILED(hr) || fsize(zip) < 5000000) { err = T("FFmpeg 다운로드 실패 (인터넷 연결 확인)"); fs::remove(zip, ec); return false; }
     status(T("FFmpeg 압축 푸는 중…"));
     fs::remove_all(tmp, ec); fs::create_directories(tmp, ec);
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
@@ -249,6 +253,91 @@ bool ffInstall(const std::wstring& toolsDir, std::function<void(const std::strin
     fs::remove(zip, ec); fs::remove_all(tmp, ec);
     if (!fs::exists(d / L"ffmpeg.exe")) { err = T("FFmpeg 설치 실패"); return false; }
     status(T("FFmpeg 설치 완료"));
+    return true;
+}
+
+namespace upd { std::string fileSha256(const fs::path& p); }   // updater.cpp
+std::wstring sepOrtDll(const std::wstring& toolsDir) { return (fs::path(toolsDir) / L"onnxruntime" / L"onnxruntime.dll").wstring(); }
+std::wstring sepModelPath(const std::wstring& toolsDir) { return (fs::path(toolsDir) / L"models" / L"UVR-MDX-NET-Inst_HQ_3.onnx").wstring(); }
+bool sepAiInstalled(const std::wstring& toolsDir) {
+    return fsize(sepOrtDll(toolsDir)) > 5000000 && fsize(sepModelPath(toolsDir)) > 60000000;
+}
+// ONNX Runtime 이 쓰는 Visual C++ 런타임(MSVCP140 등)이 이 컴퓨터에 있는가
+bool sepVcRuntimeOk() {
+    for (const wchar_t* n : {L"VCRUNTIME140.dll", L"VCRUNTIME140_1.dll", L"MSVCP140.dll", L"MSVCP140_1.dll"}) {
+        HMODULE h = LoadLibraryExW(n, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!h) return false;
+        FreeLibrary(h);
+    }
+    // 오래된 런타임(14.40 미만)이면 ONNX Runtime 1.20 이 멈출 수 있어 새로 설치한다
+    wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring dll = std::wstring(sys) + L"\\msvcp140.dll";
+    DWORD dummy = 0; const DWORD n = GetFileVersionInfoSizeW(dll.c_str(), &dummy);
+    if (n == 0) return true;   // 버전을 못 읽으면 일단 있는 것으로 본다
+    std::vector<char> buf(n);
+    VS_FIXEDFILEINFO* fi = nullptr; UINT len = 0;
+    if (!GetFileVersionInfoW(dll.c_str(), 0, n, buf.data()) || !VerQueryValueW(buf.data(), L"\\", (void**)&fi, &len) || !fi) return true;
+    const unsigned major = HIWORD(fi->dwFileVersionMS), minor = LOWORD(fi->dwFileVersionMS);
+    return major > 14 || (major == 14 && minor >= 40);
+}
+bool sepInstallAi(const std::wstring& toolsDir, std::function<void(const std::string&)> status, std::string& err) {
+    std::error_code ec;
+    const fs::path d(toolsDir), ortDir = d / L"onnxruntime", modelDir = d / L"models";
+    fs::create_directories(ortDir, ec); fs::create_directories(modelDir, ec);
+    wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring tar = std::wstring(sys) + L"\\tar.exe";
+    // 1) Visual C++ 런타임 (Microsoft 공식 설치 파일). 없을 때만 — 관리자 확인 창이 뜰 수 있음
+    if (!sepVcRuntimeOk()) {
+        const fs::path exe = d / L"vc_redist.x64.exe";
+        DlProgress cb; cb.status = status; cb.label = "Visual C++ Runtime";
+        HRESULT hr = URLDownloadToFileW(nullptr, L"https://aka.ms/vs/17/release/vc_redist.x64.exe", exe.c_str(), 0, &cb);
+        if (FAILED(hr) || fsize(exe) < 5000000) { err = T("Visual C++ 런타임 다운로드 실패 (인터넷 연결 확인)"); fs::remove(exe, ec); return false; }
+        status(T("Visual C++ 런타임 설치 중 (관리자 확인 창이 뜨면 '예'를 눌러 주세요)"));
+        SHELLEXECUTEINFOW si{}; si.cbSize = sizeof si; si.fMask = SEE_MASK_NOCLOSEPROCESS; si.lpVerb = L"open";
+        si.lpFile = exe.c_str(); si.lpParameters = L"/install /passive /norestart"; si.nShow = SW_SHOWNORMAL;
+        DWORD code = 1;
+        if (ShellExecuteExW(&si) && si.hProcess) { WaitForSingleObject(si.hProcess, INFINITE); GetExitCodeProcess(si.hProcess, &code); CloseHandle(si.hProcess); }
+        fs::remove(exe, ec);
+        if (!sepVcRuntimeOk()) { err = T("Visual C++ 런타임을 설치하지 못했어요 (관리자 확인을 취소했거나 설치가 실패했어요)"); return false; }
+    }
+    // 2) ONNX Runtime: PyPI 공식 휠(zip)에서 onnxruntime.dll 만 꺼냄 (약 11MB)
+    if (fsize(sepOrtDll(toolsDir)) <= 5000000) {
+        const fs::path whl = d / L"onnxruntime.whl.zip", tmp = d / L"onnxruntime_tmp";
+        DlProgress cb; cb.status = status; cb.label = "ONNX Runtime";
+        HRESULT hr = URLDownloadToFileW(nullptr, L"https://files.pythonhosted.org/packages/dd/80/76979e0b744307d488c79e41051117634b956612cc731f1028eb17ee7294/onnxruntime-1.20.1-cp312-cp312-win_amd64.whl", whl.c_str(), 0, &cb);
+        if (FAILED(hr) || upd::fileSha256(whl) != "19c2d843eb074f385e8bbb753a40df780511061a63f9def1b216bf53860223fb") {
+            err = T("ONNX Runtime 다운로드 실패 (인터넷 연결 확인)"); fs::remove(whl, ec); return false;
+        }
+        status(T("ONNX Runtime 압축 푸는 중…"));
+        fs::remove_all(tmp, ec); fs::create_directories(tmp, ec);
+        DWORD code = 1;
+        runProcess(L"\"" + tar + L"\" -xf \"" + whl.wstring() + L"\" -C \"" + tmp.wstring() +
+                   L"\" onnxruntime/capi/onnxruntime.dll onnxruntime/LICENSE onnxruntime/ThirdPartyNotices.txt",
+                   [](const std::string&) {}, nullptr, code);
+        const fs::path src = tmp / L"onnxruntime";
+        fs::copy_file(src / L"capi" / L"onnxruntime.dll", sepOrtDll(toolsDir), fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(src / L"LICENSE", ortDir / L"LICENSE.txt", fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(src / L"ThirdPartyNotices.txt", ortDir / L"ThirdPartyNotices.txt", fs::copy_options::overwrite_existing, ec);
+        fs::remove(whl, ec); fs::remove_all(tmp, ec);
+        if (fsize(sepOrtDll(toolsDir)) <= 5000000) { err = T("ONNX Runtime 압축 해제 실패 (Windows 10 1803 이상 필요)"); return false; }
+    }
+    // 3) 모델 (UVR 공식 모델 저장소 릴리스, 약 67MB)
+    if (fsize(sepModelPath(toolsDir)) <= 60000000) {
+        const fs::path part = modelDir / L"UVR-MDX-NET-Inst_HQ_3.onnx.part";
+        DlProgress cb; cb.status = status; cb.label = T("AI 모델");
+        HRESULT hr = URLDownloadToFileW(nullptr, L"https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_3.onnx", part.c_str(), 0, &cb);
+        if (FAILED(hr) || upd::fileSha256(part) != "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc") {
+            err = T("AI 모델 다운로드 실패 (인터넷 연결 확인)"); fs::remove(part, ec); return false;
+        }
+        fs::remove(sepModelPath(toolsDir), ec);
+        fs::rename(part, sepModelPath(toolsDir), ec);
+        if (ec) { err = T("AI 모델을 저장하지 못했어요"); return false; }
+        if (FILE* lf = _wfopen((modelDir / L"UVR-MDX-NET-Inst_HQ_3.LICENSE.txt").c_str(), L"wb")) { fputs(
+            "UVR-MDX-NET-Inst_HQ_3.onnx — Ultimate Vocal Remover (UVR) team: Anjok07, aufr33 and contributors.\r\n"
+            "https://github.com/Anjok07/ultimatevocalremovergui  ·  https://github.com/TRvlvr/model_repo\r\n"
+            "Distributed under the MIT License. Credit: UVR and its developers.\r\n", lf); fclose(lf); }
+    }
+    status(T("AI 보컬 분리 준비 완료"));
     return true;
 }
 

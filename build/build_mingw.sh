@@ -10,7 +10,7 @@ OBJ="$ROOT/build/obj"; mkdir -p "$OBJ" "$(dirname "$OUT")"
 # -ffile-prefix-map: 실행 파일 안의 소스 경로(MeCab 오류 문구 등)에 빌드한 컴퓨터의 폴더 이름이 남지 않게
 PFX="-ffile-prefix-map=$ROOT/="
 CXXFLAGS="-std=c++17 -O2 -DNDEBUG $PFX -I$I -I$ROOT/third_party -I$ROOT/src"
-SRCS="src/win/main_win.cpp src/win/media.cpp src/win/youtube.cpp src/win/lyrics_win.cpp src/win/japanese_win.cpp src/win/thumb_win.cpp src/win/video_ff.cpp src/win/updater.cpp src/gui.cpp src/i18n.cpp src/app_common.cpp src/jp_mecab.cpp"
+SRCS="src/win/main_win.cpp src/win/media.cpp src/win/youtube.cpp src/win/lyrics_win.cpp src/win/japanese_win.cpp src/win/thumb_win.cpp src/win/video_ff.cpp src/win/updater.cpp src/gui.cpp src/i18n.cpp src/app_common.cpp src/jp_mecab.cpp src/vocal_sep.cpp"
 IMGUI="imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_impl_win32.cpp imgui_impl_dx11.cpp"
 pids=""; n=0; JOBS=${JOBS:-3}
 throttle() { n=$((n+1)); if [ $n -ge $JOBS ]; then for p in $pids; do wait $p; done; pids=""; n=0; fi; }
@@ -25,5 +25,5 @@ for p in $pids; do wait $p; done
 # 버전 정보(app.rc)는 매번 다시 만듦 — 실행 파일의 제품 이름·버전이 늘 현재 버전과 같게
 (cd "$ROOT/src/win" && $WINDRES app.rc -O coff -o "$ROOT/build/obj/app.res.o")
 $CXX -static -s -mwindows -municode -o "$OUT" "$OBJ"/*.o \
-  -ld3d11 -ldxgi -ld3dcompiler -lole32 -loleaut32 -luuid -lcomdlg32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid -lurlmon -lwinhttp -ldwmapi -limm32 -lgdi32 -luser32 -lpropsys -ladvapi32 -lwindowscodecs -lwininet -lbcrypt
+  -ld3d11 -ldxgi -ld3dcompiler -lole32 -loleaut32 -luuid -lcomdlg32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid -lurlmon -lwinhttp -ldwmapi -limm32 -lgdi32 -luser32 -lpropsys -ladvapi32 -lwindowscodecs -lwininet -lbcrypt -lversion
 echo "built $OUT"

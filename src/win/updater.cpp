@@ -204,4 +204,6 @@ void cleanup() {
     fs::remove_all(workDir(), ec);
 }
 
+std::string fileSha256(const fs::path& p) { return sha256File(p); }
+
 }  // namespace upd

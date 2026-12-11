@@ -115,9 +115,7 @@ static void jsTitleCard(ImDrawList* dl, ImVec2 o, float W, float H, float al, co
     // 왼쪽 아래: 작은 KaraEnv 표시
     {
         const float bs = H * 0.026f, x = o.x + W * 0.045f, y = o.y + H * 0.9f;
-        dl->AddCircleFilled(ImVec2(x + bs * 0.6f, y + bs * 0.55f), bs * 0.6f, A(IM_COL32(255, 255, 255, 220)), 32);
-        DrawIcon(dl, IC_MIC, ImVec2(x + bs * 0.6f, y + bs * 0.6f), bs * 0.38f, A(IM_COL32(20, 12, 30, 255)), bs * 0.06f / S);
-        dl->AddText(FB, bs, ImVec2(x + bs * 1.5f, y), A(IM_COL32(255, 255, 255, 220)), "KaraEnv");
+        DrawLogoLockup(dl, x, y + bs * 0.3f, bs * 1.25f, IM_COL32(255, 255, 255, 225), al);
     }
 }
 

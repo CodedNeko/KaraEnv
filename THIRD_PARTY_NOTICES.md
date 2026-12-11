@@ -15,8 +15,12 @@ KaraEnv 자체는 [MIT License](LICENSE)입니다. 아래는 KaraEnv에 들어 �
 | [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 저장소에 포함된 소스 | MIT | © 2025 Signalsmith Audio | `LICENSES/SignalsmithLinear-LICENSE.txt` |
 | 간체·번체 구분용 글자 표 (`src/script_detect.h`, [OpenCC](https://github.com/BYVoid/OpenCC)의 STCharacters·TSCharacters에서 뽑음) | — | Apache License 2.0 | Carbo Kuo (BYVoid) 외 OpenCC 기여자 | `LICENSES/OpenCC-LICENSE.txt` |
 | [MeCab](https://taku910.github.io/mecab/) | 0.996 | BSD 3-Clause (GPL · LGPL · BSD 중 **BSD를 선택**) | © 2001-2008 Taku Kudo, © 2004-2008 Nippon Telegraph and Telephone Corporation | `LICENSES/MeCab-LICENSE-BSD.txt`, `LICENSES/MeCab-COPYING.txt` |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) C API 헤더 (`third_party/onnxruntime/onnxruntime_c_api.h`, 선언만) | 1.20 (API 20) | MIT | © Microsoft Corporation | `LICENSES/ONNXRuntime-LICENSE.txt` |
+| [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Bold (로고 글자 "KaraEnv"에 쓰는 글자만) | 2.000 | [SIL Open Font License 1.1](https://openfontlicense.org) | © 2020 The Space Grotesk Project Authors | `LICENSES/SpaceGrotesk-OFL.txt` |
 
 OpenCC 표는 중국어 가사가 간체인지 번체인지 가려 알맞은 글꼴을 고르는 데만 씁니다. 원본 사전에서 "자기 자신으로 바뀌지 않는 한 글자"만 골라 코드 번호 목록으로 바꿨습니다.
+
+Space Grotesk는 로고의 문자 부분("KaraEnv")을 그리는 데만 씁니다. 가변 글꼴을 굵기 700으로 고정하고 K · a · r · E · n · v 여섯 글자만 남겨 프로그램 안에 넣었습니다(`src/logo_font.inl`). 예약된 글꼴 이름이 없는 OFL 글꼴이라 이렇게 줄여 넣는 것이 허용됩니다. 저장소의 로고 그림(`docs/*.svg`)도 같은 글꼴의 글자 윤곽으로 만들었습니다.
 
 MeCab은 일본어 가사를 형태소로 나눠 한글 독음과 후리가나를 붙이는 데 씁니다. 쓰인 소스는 이 저장소 `third_party/mecab`에 있습니다.
 
@@ -53,6 +57,9 @@ MeCab은 일본어 가사를 형태소로 나눠 한글 독음과 후리가나�
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) (`yt-dlp.exe`) | github.com/yt-dlp/yt-dlp/releases/latest | 소스는 The Unlicense. 단, 공식 Windows exe는 GPL 라이브러리를 함께 묶은 빌드라 **exe 전체는 GPLv3+** | 유튜브 검색 · 오디오/영상 받기 |
 | [Deno](https://github.com/denoland/deno) (`deno.exe`) | github.com/denoland/deno/releases/latest | MIT | yt-dlp가 유튜브 페이지를 해석할 때 |
 | [FFmpeg](https://ffmpeg.org) (`ffmpeg.exe`, yt-dlp 팀의 [FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) win64 GPL 빌드) | github.com/yt-dlp/FFmpeg-Builds/releases | GPLv3+ | 노래방 모드 동영상 배경을 프레임으로 풀 때 |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.20.1 (`onnxruntime.dll`, 공식 PyPI 휠 `onnxruntime-1.20.1-cp312-cp312-win_amd64.whl`에서 DLL과 LICENSE · ThirdPartyNotices만 꺼냄, SHA-256 확인) | files.pythonhosted.org | MIT (함께 받는 `ThirdPartyNotices.txt` 참고) | AI 보컬 분리 (`tools/onnxruntime/`) |
+| UVR-MDX-NET-Inst_HQ_3 모델 ([Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui), SHA-256 확인) | github.com/TRvlvr/model_repo/releases | MIT | AI 보컬 분리 (`tools/models/`) |
+| Microsoft Visual C++ 재배포 가능 패키지 (없을 때만, `vc_redist.x64.exe`) | aka.ms/vs/17/release | Microsoft 소프트웨어 사용 조건 | ONNX Runtime 이 쓰는 런타임 |
 
 이 도구들의 라이선스와 소스 코드는 위 링크의 각 저장소에서 확인할 수 있습니다. KaraEnv 저장소와 릴리스는 이 실행 파일들을 다시 배포하지 않습니다.
 

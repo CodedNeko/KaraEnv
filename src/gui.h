@@ -3,9 +3,13 @@
 #include <string>
 struct ImFont;
 // 글꼴: face[굵기 0 보통/1 굵게][글자 체계 0 일본어 · 1 한국어 · 2 중국어 간체 · 3 중국어 번체]
-struct GuiFonts { ImFont* face[2][4] = {}; };
+struct GuiFonts { ImFont* face[2][4] = {}; ImFont* logo = nullptr; };   // logo: 워드마크 "KaraEnv" 글꼴 (Space Grotesk Bold)
+ImFont* guiAddLogoFont();   // 프로그램에 넣어 둔 워드마크 글꼴을 글꼴 묶음에 더함
 void guiSetup(const GuiFonts& fonts, float dpiScale);
+// 창이 화면 배율에 비해 작으면 배율을 줄여 UI 가 겹치지 않게 (want: 윈도우 배율 × 화면 크기 설정, w·h: 창 안쪽 픽셀)
+float guiFitScale(float want, float w, float h);
 void guiDraw();
+void guiSplashTest(float elapsed);   // 시작 화면: elapsed 초가 지난 것처럼 (음수면 끔, 미리보기용)
 void guiSetPage(int page);
 void guiHelpTest(int jump, const char* query);   // 미리보기용
 void guiOpenLyricsEditor();   // 가사 편집기 열기

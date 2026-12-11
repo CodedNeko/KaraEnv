@@ -14,6 +14,14 @@ bool ytInstallTools(const std::wstring& toolsDir, std::function<void(const std::
 // FFmpeg(영상 코덱 묶음)를 받아 toolsDir\ffmpeg.exe 로 설치 (yt-dlp/FFmpeg-Builds 공식 릴리스, 약 100MB)
 bool ffInstall(const std::wstring& toolsDir, std::function<void(const std::string&)> status, std::string& err);
 
+// AI 보컬 분리에 쓰는 파일: ONNX Runtime(Microsoft, MIT) · UVR MDX-Net Inst HQ 3 모델(UVR 팀, MIT)
+std::wstring sepOrtDll(const std::wstring& toolsDir);
+std::wstring sepModelPath(const std::wstring& toolsDir);
+bool sepAiInstalled(const std::wstring& toolsDir);
+bool sepVcRuntimeOk();   // ONNX Runtime 이 쓰는 Visual C++ 런타임이 있는가
+// 공식 GitHub 릴리스에서 받아 toolsDir\onnxruntime, toolsDir\models 에 둠 (처음 한 번, 약 130MB)
+bool sepInstallAi(const std::wstring& toolsDir, std::function<void(const std::string&)> status, std::string& err);
+
 bool ytValidUrl(const std::string& url);
 
 struct YtResult { std::string id, title, artist, track, uploader, audioPath, videoPath; };
