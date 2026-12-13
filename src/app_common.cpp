@@ -136,6 +136,10 @@ DeviceChoice loadSettings() {
     g.autoNext = kv.count("autoNext") ? kv["autoNext"] == "1" : true;
     g.autoRecord = kv["autoRecord"] == "1";
     if (kv.count("vocalSep")) g.sepMode = std::clamp(std::atoi(kv["vocalSep"].c_str()), 0, 2);
+    if (kv.count("remoteOn")) g.remoteOn = kv["remoteOn"] == "1";
+    if (kv.count("remoteRoles")) g.remoteRoles = kv["remoteRoles"];
+    if (kv.count("remoteIdle")) { const int m = atoi(kv["remoteIdle"].c_str()); g.remoteIdleMin = (m == 0 || m == 15 || m == 30 || m == 60) ? m : 30; }
+    if (kv.count("remoteKey")) { g.remoteKey = kv["remoteKey"]; for (char ch : g.remoteKey) if (!isalnum((unsigned char)ch)) { g.remoteKey.clear(); break; } }
     if (kv.count("scoreMode")) g.scoreMode = std::clamp(std::atoi(kv["scoreMode"].c_str()), 0, 2);
     if (kv.count("lyricsStyle")) g.lyrics.style = std::clamp(std::atoi(kv["lyricsStyle"].c_str()), 0, 3);
     if (kv.count("lyricsRuby")) g.lyrics.rubyOn = kv["lyricsRuby"] == "1";
@@ -197,6 +201,7 @@ void saveSettings() {
     s += std::string("autoRecord=") + (g.autoRecord ? "1" : "0") + "\n";
     s += "scoreMode=" + std::to_string(g.scoreMode) + "\n";
     s += "vocalSep=" + std::to_string(g.sepMode) + "\n";
+    s += std::string("remoteOn=") + (g.remoteOn ? "1" : "0") + "\nremoteKey=" + g.remoteKey + "\nremoteRoles=" + g.remoteRoles + "\nremoteIdle=" + std::to_string(g.remoteIdleMin) + "\n";
     s += "lyricsStyle=" + std::to_string(g.lyrics.style) + "\nlyricsRuby=" + (g.lyrics.rubyOn ? "1" : "0") + "\nlyricsFuri=" + (g.lyrics.furiOn ? "1" : "0") + "\npitchGraph=" + (g.pitchGraphOn ? "1" : "0") + "\ntjLiveScore=" + (g.tj.liveScore ? "1" : "0") + "\ntjLyrics=" + (g.tj.lyricsOn ? "1" : "0") + "\nkVideo=" + (g.kVideo ? "1" : "0") + "\nkLyrics=" + (g.kLyrics ? "1" : "0") + "\ntjLyricsBig=" + std::to_string(g.tj.bigLyrics) + "\ntjBg2=" + std::to_string(g.tj.bg) + "\ntjBgImage=" + g.tj.bgImage + "\ntjBgVideo=" + g.tj.bgVideo + "\ntjBgDim=" + std::to_string(g.tj.bgDim) + "\nuiScale=" + std::to_string(g.uiScale) + "\ntheme=" + std::to_string(g.theme) + "\nlang=" + langCode(g.lang) + "\nlyricsIntro=" + (g.lyrics.introOn ? "1" : "0") + "\nlyricsAutoOnline=" + (g.lyrics.autoOnline ? "1" : "0") + "\nupdateCheck=" + (g.upd.autoCheck ? "1" : "0") + "\nupdateSkip=" + g.upd.skipped +
          "\nlyricsScale=" + std::to_string(g.lyrics.scale) + "\nlyricsCustom=" + (g.lyrics.customColors ? "1" : "0") + "\n";
     { char b[80]; snprintf(b, sizeof b, "lyricsColors=%08x,%08x,%08x,%08x\n", g.lyrics.colors[0], g.lyrics.colors[1], g.lyrics.colors[2], g.lyrics.colors[3]); s += b; }

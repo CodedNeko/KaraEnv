@@ -15,12 +15,15 @@ KaraEnv 자체는 [MIT License](LICENSE)입니다. 아래는 KaraEnv에 들어 �
 | [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 저장소에 포함된 소스 | MIT | © 2025 Signalsmith Audio | `LICENSES/SignalsmithLinear-LICENSE.txt` |
 | 간체·번체 구분용 글자 표 (`src/script_detect.h`, [OpenCC](https://github.com/BYVoid/OpenCC)의 STCharacters·TSCharacters에서 뽑음) | — | Apache License 2.0 | Carbo Kuo (BYVoid) 외 OpenCC 기여자 | `LICENSES/OpenCC-LICENSE.txt` |
 | [MeCab](https://taku910.github.io/mecab/) | 0.996 | BSD 3-Clause (GPL · LGPL · BSD 중 **BSD를 선택**) | © 2001-2008 Taku Kudo, © 2004-2008 Nippon Telegraph and Telephone Corporation | `LICENSES/MeCab-LICENSE-BSD.txt`, `LICENSES/MeCab-COPYING.txt` |
+| [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library) (C++, `third_party/qrcodegen`) | 저장소에 포함된 소스 | MIT | © Project Nayuki | `LICENSES/QRCodeGenerator-LICENSE.txt` |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) C API 헤더 (`third_party/onnxruntime/onnxruntime_c_api.h`, 선언만) | 1.20 (API 20) | MIT | © Microsoft Corporation | `LICENSES/ONNXRuntime-LICENSE.txt` |
 | [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Bold (로고 글자 "KaraEnv"에 쓰는 글자만) | 2.000 | [SIL Open Font License 1.1](https://openfontlicense.org) | © 2020 The Space Grotesk Project Authors | `LICENSES/SpaceGrotesk-OFL.txt` |
 
 OpenCC 표는 중국어 가사가 간체인지 번체인지 가려 알맞은 글꼴을 고르는 데만 씁니다. 원본 사전에서 "자기 자신으로 바뀌지 않는 한 글자"만 골라 코드 번호 목록으로 바꿨습니다.
 
 Space Grotesk는 로고의 문자 부분("KaraEnv")을 그리는 데만 씁니다. 가변 글꼴을 굵기 700으로 고정하고 K · a · r · E · n · v 여섯 글자만 남겨 프로그램 안에 넣었습니다(`src/logo_font.inl`). 예약된 글꼴 이름이 없는 OFL 글꼴이라 이렇게 줄여 넣는 것이 허용됩니다. 저장소의 로고 그림(`docs/*.svg`)도 같은 글꼴의 글자 윤곽으로 만들었습니다.
+
+QR Code generator library는 스마트폰 리모컨의 접속 주소를 QR 코드로 그리는 데만 씀. 소스를 고치지 않고 넣음.
 
 MeCab은 일본어 가사를 형태소로 나눠 한글 독음과 후리가나를 붙이는 데 씁니다. 쓰인 소스는 이 저장소 `third_party/mecab`에 있습니다.
 

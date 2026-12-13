@@ -45,7 +45,7 @@ YtTools ytFindTools(const std::wstring& toolsDir) {
 
 bool ytValidUrl(const std::string& url) {
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return false;
-    for (char c : url) if (c == '"' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '^' || c == '`') return false;
+    for (char c : url) if (c == '"' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '^' || c == '`' || c == '\\' || (unsigned char)c < 0x20) return false;   // 역슬래시: 명령줄의 닫는 따옴표를 무효로 만들 수 있음
     return url.size() < 2000;
 }
 
@@ -417,5 +417,37 @@ bool ytSearch(const YtTools& tools, const std::string& query, int count, std::ve
     if (cancel && cancel->load()) { err = T("취소됨"); return false; }
     if (!ran) { err = T("yt-dlp 를 실행하지 못함"); return false; }
     if (out.empty() && !lastErr.empty()) { err = lastErr; return false; }
+    return true;
+}
+
+bool ytPlaylist(const YtTools& tools, const std::string& listId, int maxItems, std::string& title, std::vector<YtListItem>& out, std::string& err, std::atomic<bool>* cancel) {
+    out.clear(); title.clear();
+    if (tools.ytdlp.empty()) { err = T("yt-dlp 없음 (설정 → 유튜브 도구 설치)"); return false; }
+    if (listId.empty() || listId.size() > 64) { err = T("올바른 링크가 아님"); return false; }
+    for (char c : listId) if (!isalnum((unsigned char)c) && c != '-' && c != '_') { err = T("올바른 링크가 아님"); return false; }
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONIOENCODING", L"utf-8");
+    std::wstring cmd = L"\"" + tools.ytdlp + L"\" --color no_color --encoding utf-8 --flat-playlist --yes-playlist --no-warnings --playlist-end " + std::to_wstring(std::clamp(maxItems, 1, 1000));
+    if (!tools.deno.empty()) cmd += L" --js-runtimes \"deno:" + tools.deno + L"\"";
+    cmd += L" --print \"%(playlist_title|)s\t%(id)s\t%(title)s\t%(channel,uploader|)s\t%(duration|0)s\t%(availability|)s\"";
+    cmd += L" \"https://www.youtube.com/playlist?list=" + wide(listId) + L"\"";
+    std::string lastErr;
+    DWORD code = 0;
+    const bool ran = runProcess(cmd, [&](const std::string& l) {
+        if (l.rfind("ERROR:", 0) == 0) { lastErr = l.substr(6); return; }
+        std::vector<std::string> f; size_t a = 0;
+        for (;;) { const size_t b = l.find('\t', a); f.push_back(l.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; a = b + 1; }
+        if (f.size() < 6 || f[1].size() != 11) return;
+        for (char c : f[1]) if (!isalnum((unsigned char)c) && c != '-' && c != '_') return;
+        if (title.empty() && f[0] != "NA") title = f[0];
+        YtListItem it; it.id = f[1]; it.title = f[2]; it.channel = f[3] == "NA" ? std::string() : f[3];
+        it.dur = std::atof(f[4].c_str());
+        // 비공개·삭제·회원 전용은 받을 수 없음
+        it.avail = !(it.title == "[Private video]" || it.title == "[Deleted video]" || f[5] == "private" || f[5] == "premium_only" || f[5] == "subscriber_only" || f[5] == "needs_auth");
+        out.push_back(std::move(it));
+    }, cancel, code);
+    if (cancel && cancel->load()) { err = T("취소됨"); return false; }
+    if (!ran) { err = T("yt-dlp 를 실행하지 못함"); return false; }
+    if (out.empty()) { err = lastErr.empty() ? T("재생목록에 곡이 없거나 열 수 없어요") : lastErr; return false; }
     return true;
 }

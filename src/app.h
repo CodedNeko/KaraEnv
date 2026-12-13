@@ -33,6 +33,7 @@ struct QueueItem {
     float sepProgress = 0;
     std::string sepPath, sepStage, sepErr;
     bool useOrig = false;                // 분리했어도 원본으로 틀기
+    int sepWant = -1;                    // 받은 뒤 보컬 분리 (0 안 함 · 1 빠름 · 2 AI). -1 이면 그때의 설정(sepMode)을 따름 (리모컨에서 곡마다 고름)
     // 실제로 틀 파일: 분리를 마쳤고 원본으로 돌리지 않았으면 반주, 아니면 원본
     const std::string& playPath() const { return (sepState == SepDone && !useOrig && !sepPath.empty()) ? sepPath : audioPath; }
     bool hasUserMeta() const { return !userTitle.empty() || !userArtist.empty(); }
@@ -159,7 +160,16 @@ struct App {
         std::string query, msg;
         std::vector<Hit> hits;
         int gen = 0;
-    } yts;
+    } yts, ytsRemote;   // ytsRemote: 리모컨(웹)에서 한 검색 — 프로그램 검색 창은 띄우지 않음
+
+    // 재생목록 링크: 곡 목록을 불러와 골라서 예약 (처음엔 모두 선택)
+    struct PlaylistUI {
+        struct Item { std::string id, title, channel; double dur = 0; bool avail = true, sel = true; };
+        bool open = false, busy = false;
+        std::string listId, title, msg;
+        std::vector<Item> items;
+        int gen = 0, sep = -1;           // sep: 리모컨에서 고른 보컬 분리 (-1 이면 프로그램 설정)
+    } pl, plRemote;   // plRemote: 리모컨(웹)에서 연 재생목록 — 프로그램 창은 띄우지 않음
 
     // 썸네일 찾기 (곡 정보 창): 0 Apple Music · 1 Deezer · 2 YouTube
     struct ThumbSearchUI {
@@ -189,6 +199,21 @@ struct App {
     bool sepOrtFound = false, sepModelFound = false, sepBusy = false;   // 설정 > 유튜브 도구 표시용
     std::string sepMsg;
     std::string ffMsg;
+    // 리모컨 (같은 Wi-Fi 의 스마트폰·PC 브라우저로 조작)
+    bool remoteOn = false;                      // 켜 두면 프로그램을 켤 때 서버도 켬 (기본 꺼짐)
+    std::string remoteKey;                      // 접속 코드 (주소의 ?k=)
+    std::vector<std::string> remoteUrls;        // 이 PC 로 접속할 주소들
+    int remoteClients = 0;                      // 지금 연결된 브라우저 수
+    std::string remoteErr;
+    struct RemoteDevice {                       // 접속한 기기 (리모컨 페이지에 자세히)
+        int id = 0; std::string ip, userAgent, transport, hello;
+        double since = 0, last = 0, rttMs = -1; int commands = 0;
+        int role = 0;                           // 0 게스트 · 1 일반 · 2 관리자
+    };
+    std::string remoteRoles;                    // 기기별 권한 저장 ("기기:권한" 을 쉼표로)
+    int remoteIdleMin = 30;                     // 아무도 안 쓰면 몇 분 뒤 자동으로 끔 (0 끄지 않음)
+    bool remoteNetPublic = false;               // '공용' 네트워크가 있어 그쪽 접속을 막는 중
+    std::vector<RemoteDevice> remoteDevices;
 
     // 프로그램 업데이트 (GitHub 최신 릴리스)
     struct UpdateUI {
@@ -210,9 +235,14 @@ extern App g;
 namespace act {
 double now();
 // 곡/예약
-void addUrl(const std::string& url, const std::string& title = std::string());
+void addUrl(const std::string& url, const std::string& title = std::string(), int sep = -1, bool fromRemote = false);   // 재생목록 링크면 곡 고르기를 엶
+void playlistOpen(const std::string& listId, bool remote, int sep = -1);   // 재생목록 곡 목록 불러오기
+int playlistAdd(bool remote);                                            // 고른 곡 예약 (예약한 곡 수)
+void playlistClose(bool remote);
 void ytSearch(const std::string& query);   // 유튜브 검색 (결과는 g.yts)
 void ytSearchClose();
+void ytSearchRemote(const std::string& query);   // 리모컨 검색 (결과는 g.ytsRemote, 프로그램 창은 그대로)
+void ytSearchRemoteClose();
 void addFiles();
 void setSongMeta(int queueId, const std::string& title, const std::string& artist, bool refindLyrics);   // 곡 정보(제목·가수) 고치기, 둘 다 비우면 자동으로
 void setSongThumb(int queueId, const std::string& imagePath);   // 썸네일 바꾸기 (빈 경로 = 원래대로)
@@ -282,7 +312,13 @@ void skipUpdate();               // 이 버전은 알리지 않기
 void openReleasePage();
 // 기타
 void installTools();
-void installSepAi();   // AI 보컬 분리 파일(ONNX Runtime · 모델) 받기
+void installSepAi();
+void remoteEnable(bool on);   // 리모컨 서버 켜기/끄기
+void remoteNewKey();          // 접속 코드 새로 (이미 연결된 기기는 끊김)
+void remoteBlock(int id);
+void remoteSetRole(int id, int role);
+void remoteIdleChanged();                 // 자동으로 끄기 설정을 바꿈 (저장 · 시간 다시 셈)   // 그 기기 권한 (0 게스트 · 1 일반 · 2 관리자)
+     // 그 기기 연결을 끊고 막기 (코드를 바꾸면 풀림)   // AI 보컬 분리 파일(ONNX Runtime · 모델) 받기
 void resetHowl();
 void tapTempo();
 void setTjMode(bool on);

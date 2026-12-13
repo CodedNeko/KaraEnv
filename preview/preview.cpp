@@ -1,4 +1,5 @@
 // preview.cpp — 리눅스에서 GUI를 그려 스크린샷으로 확인하는 도구 (가짜 데이터)
+#include <ctime>
 #include <GLFW/glfw3.h>
 
 #include <chrono>
@@ -25,9 +26,14 @@
 App g;
 static double gTime = 0;
 double act::now() { return gTime; }
-void act::addUrl(const std::string&, const std::string&) {}
+void act::addUrl(const std::string&, const std::string&, int, bool) {}
+void act::playlistOpen(const std::string& id, bool remote, int) { auto& P = remote ? g.plRemote : g.pl; P.open = true; P.listId = id; }
+int act::playlistAdd(bool) { return 0; }
+void act::playlistClose(bool remote) { (remote ? g.plRemote : g.pl).open = false; }
 void act::ytSearch(const std::string& q) { g.yts.open = true; g.yts.query = q; }
 void act::ytSearchClose() { g.yts.open = false; }
+void act::ytSearchRemote(const std::string& q) { g.ytsRemote.open = true; g.ytsRemote.query = q; }
+void act::ytSearchRemoteClose() { g.ytsRemote.open = false; }
 void act::addFiles() {}
 void act::setSongThumb(int, const std::string&) {}
 bool act::pickImageFile(std::string&) { return false; }
@@ -61,6 +67,11 @@ void act::openRecording(const std::string&) {}
 void act::refreshRecordings() {}
 void act::installTools() {}
 void act::installSepAi() {}
+void act::remoteEnable(bool on) { g.remoteOn = on; }
+void act::remoteNewKey() {}
+void act::remoteBlock(int) {}
+void act::remoteIdleChanged() {}
+void act::remoteSetRole(int id, int r) { for (auto& d : g.remoteDevices) if (d.id == id) d.role = r; }
 void act::checkUpdate(bool) { g.upd.state = App::UpdateUI::UpToDate; g.upd.msg = "최신 버전이에요"; }
 void act::installUpdate() {}
 void act::skipUpdate() {}
@@ -496,10 +507,26 @@ int main(int argc, char** argv) {
             const float want = getenv("PREVIEW_SCALE") ? (float)atof(getenv("PREVIEW_SCALE")) : 1.5f;
             const float sc = getenv("PREVIEW_NOFIT") ? want : guiFitScale(want, (float)W, (float)H);
             g.uiScale = want; guiSetup(gf, sc); guiSetPage(page == 148 ? 0 : 6); g.tj.on = false; g.toast.clear();
+            if (getenv("PREVIEW_PL")) {
+                auto& P = g.pl; P.open = true; P.busy = getenv("PREVIEW_PL")[0] == '2'; P.title = "back number 명곡 모음 · 노래방 연습용";
+                const char* tt[] = {"back number - 高嶺の花子さん (KY 43932) 노래방 カラオケ", "back number - ブルーアンバー 【カンテレ・フジテレビ系月10ドラマ】", "[Private video]", "fripSide - sister's noise (KY 43615)", "いとうかなこ - スカイクラッドの観測者", "임재범 - 낙인 (추노 OST) TJ 노래방", "A2O LITE 'NEON' Official Video", "[Deleted video]", "back number - クリスマスソング", "back number - 水平線"};
+                const char* ch[] = {"KY Karaoke", "back number", "", "Utah7979", "KY Karaoke", "TJ Karaoke Official", "A2O WORLD", "", "back number", "back number"};
+                const double du[] = {268, 322, 0, 241, 254, 285, 198, 0, 296, 309};
+                if (!P.busy) for (int i = 0; i < 10; ++i) { App::PlaylistUI::Item it; it.id = "abcdefghij" + std::to_string(i % 10); it.title = tt[i]; it.channel = ch[i]; it.dur = du[i]; it.avail = tt[i][0] != '['; it.sel = it.avail && i != 5; P.items.push_back(it); }
+            }
+            if (getenv("PREVIEW_REMOTE_ON")) { g.remoteOn = true; g.remoteKey = "k7m2qx9a"; g.remoteUrls = {"http://192.168.0.12:7878/?k=k7m2qx9a", "http://172.20.10.3:7878/?k=k7m2qx9a"}; g.remoteClients = 2;
+                const double nw = (double)time(nullptr);
+                App::RemoteDevice d1; d1.id = 1; d1.ip = "192.168.0.23"; d1.transport = "WebSocket"; d1.userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+                d1.hello = "scr=393x852&dpr=3&lang=ko-KR&tz=Asia%2FSeoul&touch=1&plat=iPhone"; d1.since = nw - 754; d1.last = nw - 3; d1.rttMs = 12.4; d1.commands = 37;
+                App::RemoteDevice d2; d2.id = 2; d2.ip = "192.168.0.31"; d2.transport = "WebSocket"; d2.userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+                d2.hello = "scr=1920x1080&dpr=1.25&lang=ko-KR&tz=Asia%2FSeoul&touch=0&plat=Win32"; d2.since = nw - 4000; d2.last = nw - 61; d2.rttMs = 4.1; d2.commands = 5;
+                g.remoteDevices = {d1, d2}; }
+            if (getenv("PREVIEW_GOTO")) guiSetPage(atoi(getenv("PREVIEW_GOTO")));
             if (page == 148) { g.song = App::Song(); g.pitch.clear(); g.scoring = false; g.lyrics.data.reset(); }
         }
         if (page >= 150) { g.uiScale = 1.0f; guiSetup(gf, 1.0f); guiSetPage(0); guiSplashTest(page == 150 ? 0.4f : 0.98f); }
         if (page == 34) guiSetPage(1);
+        if (getenv("PREVIEW_REMOTE_JSON") && page == atoi(getenv("PREVIEW_REMOTE_PAGE") ? getenv("PREVIEW_REMOTE_PAGE") : "0")) { std::string sl, fa; guiRemoteState(sl, fa); FILE* fo = fopen(getenv("PREVIEW_REMOTE_JSON"), "wb"); if (fo) { fprintf(fo, "%s\n%s\n", sl.c_str(), fa.c_str()); fclose(fo); } }
         if (getenv("PREVIEW_UI")) { const float u = (float)atof(getenv("PREVIEW_UI")); g.uiScale = u; guiSetup(gf, guiFitScale(u, (float)W, (float)H)); }   // 배율 바꿔 보기
         for (int f = 0; f < 14; ++f) {  // 레이아웃 안정화를 위해 몇 프레임
             gTime += (page == 24 || page == 130) ? 0.2 : (page == 79 && f == 2 ? 12.0 : (page == 79 && f > 2 ? 0.2 : 0.016));

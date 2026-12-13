@@ -1,3 +1,32 @@
+## KaraEnv 2.51 — 스마트폰 리모컨 · 재생목록
+
+- **스마트폰 리모컨**: 같은 Wi-Fi의 휴대폰·다른 PC 브라우저로 KaraEnv를 조작함. 앱 설치 필요 없음.
+  - 왼쪽 사이드바 '리모컨' 탭에서 켜고 QR 코드로 접속. 휴대폰·PC 화면에 맞춘 반응형 웹 화면, 다크/라이트/기기 설정 따름 테마.
+  - 싱크 가사를 프로그램처럼 글자마다 채움. 일본어 곡은 후리가나·한글 독음(다음 소절 포함)도 함께 채움. 가사 창 크기 조절, 전체 화면 지원.
+  - 예약 목록의 곡 재생 버튼, 검색 결과의 '바로 재생', 사용자가 고른 앨범 커버 표시.
+  - 기기마다 관리자·일반·게스트 권한. 처음 접속한 기기는 게스트. 권한 밖의 명령은 PC가 버림.
+  - 이 기기에서 듣기(일반 이상): PC에서 트는 반주를 받아 PC와 맞춰 틂. 처음엔 꺼짐·음소거. 볼륨·소리 맞추기 조절.
+  - 접속한 기기의 상세 정보(기기·브라우저, 주소, 지연, 화면, 언어·시간대, 보낸 명령) 표시, 연결 끊기·막기.
+  - 웹 검색은 PC 검색 창을 띄우지 않음.
+- **리모컨 보안**
+  - 접속 코드는 첫 접속에만 주소로 쓰고 주소창에서 지움. 이후는 PC가 발급한 HttpOnly 쿠키로 확인.
+  - Host·Origin 검사로 다른 사이트에서 보낸 요청을 막음. 코드 8번 틀리면 그 주소를 10분 막음.
+  - 주소마다 오래 붙는 연결 6개, 듣는 기기 6대까지. 요청 머리는 5초 안에 와야 함.
+  - Windows '공용' 네트워크로 오는 접속은 받지 않음. 리모컨에서는 유튜브 주소만 예약됨.
+  - 처음 보는 기기 접속 알림, 관리자 권한을 줄 때 확인 창, 아무도 안 쓰면 자동으로 끄기(기본 30분).
+- **유튜브 링크**: 공유 링크에 붙는 `?si=` · `&t=` · `&list=` 같은 값을 지우고 영상 번호만 남겨 받음. `?si=`가 붙은 링크에서 음원이 재생되지 않던 문제 대응.
+- **재생목록 링크**: `youtube.com/playlist?list=…`를 넣으면 곡 목록이 열림. 처음엔 모두 선택, 모두 선택·모두 해제와 체크로 고른 곡만 예약(최대 500곡). 비공개·삭제 영상은 고를 수 없음. 웹 리모컨에서도 같음.
+- **음원 읽기**: Windows 기본 코덱이 못 여는 형식(webm·opus 등)은 FFmpeg로 바꿔서 다시 읽음.
+- **로그**: 유튜브 받기·음원 읽기·재생목록 불러오기가 실패하면 링크와 이유를 `KaraEnv.log`에 남김.
+
+## What's new in 2.51
+
+- Phone remote: control KaraEnv from a browser on the same Wi-Fi (QR code, responsive UI, dark/light theme). Smooth per-letter synced lyrics with furigana and Korean readings, resizable and full-screen lyrics, play buttons, custom album covers, and "Listen on this device" to play the backing track in sync on the phone.
+- Per-device permissions (Admin / User / Guest; new devices start as Guest), device details, disconnect and block.
+- Remote security: one-time access code then HttpOnly cookies, Host/Origin checks, lockout after 8 wrong codes, connection and listener limits, no connections from Windows "Public" networks, YouTube-only links, new-device alerts, admin confirmation, auto-off when idle.
+- YouTube links are cleaned (`?si=`, `&t=`, `&list=` removed) before download. Playlist links open a song picker (all selected by default, Select all / Clear all, up to 500 songs).
+- Audio that Windows can't decode (webm, opus) is converted with FFmpeg. Download and decode failures are written to `KaraEnv.log`.
+
 ## KaraEnv 2.50 — 보컬 분리 · 새 로고
 
 - **보컬 분리**: 예약 목록 검색 칸 옆 더보기(⋯)에서 고르면, 유튜브에서 받은 곡의 보컬을 빼서 반주(MR)로 틉니다.

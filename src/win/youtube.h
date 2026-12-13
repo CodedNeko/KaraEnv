@@ -38,6 +38,9 @@ bool ytSubtitles(const YtTools& tools, const std::string& ytId, const std::wstri
 // 유튜브 검색 (yt-dlp ytsearch, 목록만 빠르게)
 struct YtHit { std::string id, title, channel; double dur = 0; long long views = 0; };
 bool ytSearch(const YtTools& tools, const std::string& query, int count, std::vector<YtHit>& out, std::string& err, std::atomic<bool>* cancel);
+// 재생목록 곡 목록 (yt-dlp --flat-playlist, 최대 maxItems). 못 보는 곡(비공개·삭제)은 avail=false
+struct YtListItem { std::string id, title, channel; double dur = 0; bool avail = true; };
+bool ytPlaylist(const YtTools& tools, const std::string& listId, int maxItems, std::string& title, std::vector<YtListItem>& out, std::string& err, std::atomic<bool>* cancel);
 
 // 파일 받기 (진행률: "<label> 받는 중… N% (x / y MB)") · zip 풀기 (Windows 기본 tar.exe, Windows 10 1803+)
 bool downloadWithProgress(const std::wstring& url, const std::wstring& dest, const std::string& label, std::function<void(const std::string&)> status);

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ctime>
 #include <random>
 #include <cmath>
 #include <complex>
@@ -24,6 +25,7 @@
 #include "katakana.h"
 #include "techniques.h"
 #include "imgui.h"
+#include "qrcodegen/qrcodegen.hpp"
 #include "imgui_internal.h"
 #include <cfloat>
 
@@ -154,7 +156,7 @@ void Label(const char* t) { FontScope f(F, 12.5f); TextCol(C_DIM, "%s", t); }
 
 // ------------------------------------------------------------------ 아이콘 (선/면으로 직접 그림)
 enum Icon { IC_MIC, IC_SLIDERS, IC_SPACE, IC_PITCH, IC_REC, IC_GRID, IC_GEAR, IC_PLAY, IC_PAUSE, IC_STOP, IC_NEXT,
-            IC_PLUS, IC_MINUS, IC_CLOSE, IC_UP, IC_DOWN, IC_FOLDER, IC_FILE, IC_LINK, IC_DOT, IC_UNDO, IC_REDO, IC_BARPREV, IC_BARNEXT, IC_EDIT, IC_HELP, IC_PREV };
+            IC_PLUS, IC_MINUS, IC_CLOSE, IC_UP, IC_DOWN, IC_FOLDER, IC_FILE, IC_LINK, IC_DOT, IC_UNDO, IC_REDO, IC_BARPREV, IC_BARNEXT, IC_EDIT, IC_HELP, IC_PREV, IC_PHONE };
 void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col, float th = 1.6f) {
     th *= S;
     switch (ic) {
@@ -205,6 +207,10 @@ void DrawIcon(ImDrawList* dl, Icon ic, ImVec2 c, float r, ImU32 col, float th = 
         case IC_NEXT:
             dl->AddTriangleFilled(ImVec2(c.x - r * 0.55f, c.y - r * 0.55f), ImVec2(c.x - r * 0.55f, c.y + r * 0.55f), ImVec2(c.x + r * 0.3f, c.y), col);
             dl->AddRectFilled(ImVec2(c.x + r * 0.32f, c.y - r * 0.55f), ImVec2(c.x + r * 0.55f, c.y + r * 0.55f), col);
+            break;
+        case IC_PHONE:   // 휴대폰 (리모컨)
+            dl->AddRect(ImVec2(c.x - r * 0.52f, c.y - r * 0.92f), ImVec2(c.x + r * 0.52f, c.y + r * 0.92f), col, r * 0.22f, 0, th);
+            dl->AddLine(ImVec2(c.x - r * 0.16f, c.y + r * 0.62f), ImVec2(c.x + r * 0.16f, c.y + r * 0.62f), col, th);
             break;
         case IC_PREV:   // 이전 곡 (다음 곡 아이콘을 좌우로 뒤집은 것)
             dl->AddTriangleFilled(ImVec2(c.x + r * 0.55f, c.y - r * 0.55f), ImVec2(c.x + r * 0.55f, c.y + r * 0.55f), ImVec2(c.x - r * 0.3f, c.y), col);
@@ -1400,9 +1406,9 @@ static void Sidebar(float w, float hWin) {
     const float bottomH = px(118) + px(46) + (badge ? px(44) : 0.0f) + px(12);   // 아래 묶음(VOCAL EFFECT·바이패스·음소거·프리셋 이름 + 업데이트 배지) + 여유
     float step = px(46);
     const float room = hWin - px(18) - bottomH;
-    if (room < 8 * step) step = std::max(px(34), room / 8);
+    if (room < 9 * step) step = std::max(px(34), room / 9);
     const float itemH = step - px(4);
-    const float h = std::max(hWin, px(18) + 8 * step + bottomH);   // 그려야 할 전체 높이
+    const float h = std::max(hWin, px(18) + 9 * step + bottomH);   // 그려야 할 전체 높이
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, px(5));   // 넘칠 때만 가는 스크롤 막대 (오른쪽 여백 안)
     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
@@ -1410,12 +1416,13 @@ static void Sidebar(float w, float hWin) {
     {   // (글꼴 범위가 사이드바 창 안에서 끝나도록 블록으로 묶음)
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    struct Nav { const char* name; Icon ic; };
-    const Nav navs[] = {{T("노래방"), IC_MIC}, {T("보컬"), IC_SLIDERS}, {T("공간"), IC_SPACE}, {T("피치"), IC_PITCH},
-                               {T("녹음"), IC_REC}, {T("프리셋"), IC_GRID}, {T("설정"), IC_GEAR}, {T("도움말"), IC_HELP}};
+    struct Nav { const char* name; Icon ic; int page; };
+    const Nav navs[] = {{T("노래방"), IC_MIC, 0}, {T("보컬"), IC_SLIDERS, 1}, {T("공간"), IC_SPACE, 2}, {T("피치"), IC_PITCH, 3},
+                        {T("녹음"), IC_REC, 4}, {T("프리셋"), IC_GRID, 5}, {T("리모컨"), IC_PHONE, 8}, {T("설정"), IC_GEAR, 6}, {T("도움말"), IC_HELP, 7}};
     float y = p.y + px(18);
     FontScope f(F, 14.5f);
-    for (int i = 0; i < 8; ++i) {
+    for (int k = 0; k < 9; ++k) {
+        const int i = navs[k].page;
         const ImVec2 a(p.x + px(12), y), b(p.x + w - px(12), y + itemH);
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(i);
@@ -1426,9 +1433,10 @@ static void Sidebar(float w, float hWin) {
         if (sel) dl->AddRectFilled(a, b, C_WHITE, px(10));
         else if (hov) dl->AddRectFilled(a, b, C_CARD2, px(10));
         const ImU32 col = sel ? C_BLACK : (hov ? C_WHITE : C_DIM);
-        DrawIcon(dl, navs[i].ic, ImVec2(a.x + px(22), a.y + itemH / 2), px(9), col, sel ? 1.8f : 1.6f);
-        dl->AddText(ImVec2(a.x + px(44), a.y + (itemH - ImGui::GetFontSize()) / 2), col, navs[i].name);
+        DrawIcon(dl, navs[k].ic, ImVec2(a.x + px(22), a.y + itemH / 2), px(9), col, sel ? 1.8f : 1.6f);
+        dl->AddText(ImVec2(a.x + px(44), a.y + (itemH - ImGui::GetFontSize()) / 2), col, navs[k].name);
         if (i == 4 && g.recording) dl->AddCircleFilled(ImVec2(b.x - px(16), a.y + itemH / 2), px(4), sel ? C_BLACK : C_WHITE);
+        if (i == 8 && g.remoteOn) dl->AddCircleFilled(ImVec2(b.x - px(16), a.y + itemH / 2), px(4), g.remoteClients > 0 ? IM_COL32(90, 210, 130, 255) : (sel ? C_BLACK : C_DIM));   // 리모컨 켜짐 (초록 = 연결된 기기 있음)
         y += step;
     }
     // 하단: VOCAL EFFECT (구분선 위) · 빠른 토글
@@ -1682,6 +1690,152 @@ static void YtSearchPopup() {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true;
         }
         if (close || addAndClose) { act::ytSearchClose(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
+
+// 재생목록 링크: 곡 목록에서 골라 예약 (처음엔 모두 선택)
+static void PlaylistPopup() {
+    auto& P = g.pl;
+    if (!P.open) return;
+    if (!ImGui::IsPopupOpen(T("재생목록"))) ImGui::OpenPopup(T("재생목록"));
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.92f, px(760)), ds.y * 0.84f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(16)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(C_POPUP));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, gLightNow ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f));
+    if (ImGui::BeginPopupModal(T("재생목록"), nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        bool close = false, add = false;
+        int total = 0, sel = 0;
+        for (auto& it : P.items) if (it.avail) { ++total; if (it.sel) ++sel; }
+        {
+            FontScope f0(F, 14.0f);
+            const float right = ImGui::GetWindowContentRegionMax().x;
+            { FontScope f(FB, 20.0f); TextCol(C_WHITE, T("재생목록")); }
+            ImGui::SameLine(0, px(12)); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(7));
+            {
+                FontScope f(F, 12.5f);
+                const std::string sub = P.title.empty() ? std::string(T("예약할 곡을 고르세요")) : P.title;
+                const float maxW = right - ImGui::GetCursorPosX() - px(96);
+                ImGui::PushClipRect(ImGui::GetCursorScreenPos(), ImVec2(ImGui::GetCursorScreenPos().x + maxW, ImGui::GetCursorScreenPos().y + px(24)), true);
+                TextCol(C_DIM, "%s", sub.c_str());
+                ImGui::PopClipRect();
+            }
+            ImGui::SetCursorPos(ImVec2(right - px(76), px(14)));
+            if (Button(T("닫기"), false, 76, 32)) close = true;
+            ImGui::SetCursorPosY(px(58));
+            // 고른 수 · 모두 선택 · 모두 해제
+            {
+                const float y0 = ImGui::GetCursorPosY();
+                ImGui::SetCursorPosY(y0 + px(8));
+                FontScope f(F, 13.0f);
+                if (!P.busy && total > 0) TextCol(C_TEXT, "%s", trf("%d곡 중 %d곡 선택", total, sel).c_str());
+                else TextCol(C_DIM, "%s", " ");
+                const float bw1 = 96, bw2 = 96;
+                ImGui::SetCursorPos(ImVec2(right - px(bw1 + bw2 + 8), y0));
+                ImGui::BeginDisabled(P.busy || total == 0);
+                if (Button(T("모두 선택"), false, bw1, 32)) for (auto& it : P.items) it.sel = it.avail;
+                ImGui::SameLine(0, px(8));
+                if (Button(T("모두 해제"), false, bw2, 32)) for (auto& it : P.items) it.sel = false;
+                ImGui::EndDisabled();
+                ImGui::SetCursorPosY(y0 + px(42));
+            }
+            // 목록
+            const float footH = px(58);
+            ImGui::BeginChild("pllist", ImVec2(0, ImGui::GetContentRegionAvail().y - footH), ImGuiChildFlags_None);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float avail = ImGui::GetContentRegionAvail().x;
+            const float rowH = px(56), box = px(22);
+            if (!P.msg.empty() && !(P.busy && P.msg == T("재생목록을 불러오는 중…"))) {
+                ImGui::Dummy(ImVec2(0, px(P.busy ? 8 : 40)));
+                FontScope f(F, 14.0f);
+                ImGui::PushTextWrapPos(avail);
+                const ImVec2 ts = ImGui::CalcTextSize(P.msg.c_str(), nullptr, false, avail);
+                ImGui::SetCursorPosX(std::max(0.0f, (avail - ts.x) / 2));
+                TextCol(C_DIM, "%s", P.msg.c_str());
+                ImGui::PopTextWrapPos();
+                if (P.busy) ImGui::Dummy(ImVec2(0, px(4)));
+            }
+            if (P.busy) {   // 불러오는 동안 줄 모양 자리 표시
+                const ImVec2 o = ImGui::GetCursorScreenPos();
+                const float availY = ImGui::GetContentRegionAvail().y;
+                const int n = std::clamp((int)std::ceil(availY / (rowH + px(2))), 1, 16);
+                const Shimmer sh = shimmerNow(o.x, o.x + avail);
+                static const float tW[6] = {0.7f, 0.52f, 0.82f, 0.6f, 0.74f, 0.46f}, sW[6] = {0.24f, 0.3f, 0.2f, 0.34f, 0.26f, 0.3f};
+                for (int i = 0; i < n; ++i) {
+                    const ImVec2 a(o.x, o.y + i * (rowH + px(2)));
+                    skelShape(dl, ImVec2(a.x + px(12), a.y + (rowH - box) / 2), ImVec2(a.x + px(12) + box, a.y + (rowH + box) / 2), px(6), sh);
+                    const float x = a.x + px(12) + box + px(48), w = avail - (x - a.x) - px(70);
+                    skelShape(dl, ImVec2(x, a.y + px(12)), ImVec2(x + w * tW[i % 6], a.y + px(26)), px(5), sh);
+                    skelShape(dl, ImVec2(x, a.y + px(34)), ImVec2(x + w * sW[i % 6], a.y + px(45)), px(5), sh);
+                }
+                ImGui::Dummy(ImVec2(avail, std::max(1.0f, std::min(n * (rowH + px(2)), availY - px(2)))));
+            }
+            for (size_t i = 0; i < P.items.size(); ++i) {
+                auto& it = P.items[i];
+                ImGui::PushID((int)i);
+                const ImVec2 a = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton("##row", ImVec2(avail, rowH)) && it.avail) it.sel = !it.sel;
+                const bool hov = it.avail && ImGui::IsItemHovered();
+                if (hov) dl->AddRectFilled(a, ImVec2(a.x + avail, a.y + rowH), C_CARDHOV, px(10));
+                // 체크 상자
+                const ImVec2 b0(a.x + px(12), a.y + (rowH - box) / 2), b1(b0.x + box, b0.y + box);
+                if (it.sel && it.avail) {
+                    dl->AddRectFilled(b0, b1, C_WHITE, px(6));
+                    const float t = std::max(1.5f, px(2.2f));
+                    dl->AddLine(ImVec2(b0.x + box * 0.24f, b0.y + box * 0.52f), ImVec2(b0.x + box * 0.43f, b0.y + box * 0.70f), C_BG, t);
+                    dl->AddLine(ImVec2(b0.x + box * 0.42f, b0.y + box * 0.70f), ImVec2(b0.x + box * 0.77f, b0.y + box * 0.32f), C_BG, t);
+                } else dl->AddRect(b0, b1, it.avail ? C_DIM : C_LINE, px(6), 0, std::max(1.0f, px(1.5f)));
+                // 번호
+                {
+                    FontScope f(F, 12.0f);
+                    char num[16]; snprintf(num, sizeof num, "%d", (int)i + 1);
+                    const ImVec2 ns = ImGui::CalcTextSize(num);
+                    dl->AddText(ImVec2(b1.x + px(34) - ns.x, a.y + (rowH - ns.y) / 2), C_FAINT, num);
+                }
+                // 제목 · 채널 · 길이
+                const float x = b1.x + px(48), durW = px(64), textW = avail - (x - a.x) - durW - px(8);
+                {
+                    ImFont* tf = lyFont(it.title, true, false);
+                    FontScope f(tf, 14.0f);
+                    ImGui::PushClipRect(ImVec2(x, a.y), ImVec2(x + textW, a.y + rowH), true);
+                    dl->AddText(tf, ImGui::GetFontSize(), ImVec2(x, a.y + px(9)), it.avail ? C_TEXT : C_FAINT, it.title.c_str());
+                    ImGui::PopClipRect();
+                }
+                {
+                    FontScope f(F, 12.0f);
+                    const std::string sub = it.avail ? it.channel : std::string(T("볼 수 없는 영상 (비공개·삭제)"));
+                    ImGui::PushClipRect(ImVec2(x, a.y), ImVec2(x + textW, a.y + rowH), true);
+                    dl->AddText(ImVec2(x, a.y + rowH - px(24)), it.avail ? C_DIM : C_FAINT, sub.c_str());
+                    ImGui::PopClipRect();
+                    const std::string du = fmtDur(it.dur);
+                    if (!du.empty()) { const ImVec2 dsz = ImGui::CalcTextSize(du.c_str()); dl->AddText(ImVec2(a.x + avail - px(12) - dsz.x, a.y + (rowH - dsz.y) / 2), C_DIM, du.c_str()); }
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+            // 아래: 예약
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(10));
+            {
+                FontScope f(F, 12.0f);
+                const float y0 = ImGui::GetCursorPosY();
+                ImGui::SetCursorPosY(y0 + px(10));
+                TextCol(C_FAINT, "%s", T("예약하면 목록 순서대로 하나씩 받아요"));
+                const std::string lbl = sel > 0 ? trf("%d곡 예약", sel) : std::string(T("예약"));
+                ImGui::SetCursorPos(ImVec2(right - px(140), y0));
+                ImGui::BeginDisabled(P.busy || sel == 0);
+                if (Button(lbl.c_str(), true, 140, 36)) add = true;
+                ImGui::EndDisabled();
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true;
+        }
+        if (add) { act::playlistAdd(false); ImGui::CloseCurrentPopup(); }
+        else if (close) { act::playlistClose(false); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
     ImGui::PopStyleColor(2);
@@ -2718,6 +2872,275 @@ static const char* bgName(int id) {
         case 13: return T("비 오는 창가"); case 14: return T("오색 물결"); case 15: return T("랜덤"); default: return T("기본");
     }
 }
+// ====================================================================== 페이지: 리모컨 (같은 Wi-Fi 의 휴대폰·PC 브라우저)
+namespace rmui {
+struct UaInfo { std::string name; int kind = 0; };   // kind 0 PC · 1 휴대폰 · 2 태블릿
+static std::string verAfter(const std::string& ua, const char* key, int parts = 1) {
+    const size_t p = ua.find(key); if (p == std::string::npos) return {};
+    std::string v; int dots = 0;
+    for (size_t i = p + strlen(key); i < ua.size(); ++i) {
+        const char c = ua[i];
+        if (isdigit((unsigned char)c)) v += c;
+        else if ((c == '.' || c == '_') && dots < parts - 1 && !v.empty()) { v += '.'; ++dots; }
+        else break;
+    }
+    return v;
+}
+static UaInfo parseUa(const std::string& ua, const std::string& plat) {
+    UaInfo u; std::string os, br;
+    if (ua.find("iPhone") != std::string::npos) { os = "iPhone"; const std::string v = verAfter(ua, "OS ", 2); if (!v.empty()) os += " · iOS " + v; u.kind = 1; }
+    else if (ua.find("iPad") != std::string::npos || (ua.find("Macintosh") != std::string::npos && plat.find("touch") != std::string::npos)) { os = "iPad"; u.kind = 2; }
+    else if (ua.find("Android") != std::string::npos) { const std::string v = verAfter(ua, "Android ", 1); const bool mob = ua.find("Mobile") != std::string::npos; u.kind = mob ? 1 : 2; os = std::string(mob ? T("Android 휴대폰") : T("Android 태블릿")) + (v.empty() ? "" : " · " + v); }
+    else if (ua.find("Windows NT") != std::string::npos) os = "Windows";
+    else if (ua.find("CrOS") != std::string::npos) os = "ChromeOS";
+    else if (ua.find("Mac OS X") != std::string::npos) os = "Mac";
+    else if (ua.find("Linux") != std::string::npos) os = "Linux";
+    else os = T("알 수 없는 기기");
+    struct B { const char* key; const char* name; } bs[] = {{"SamsungBrowser/", "Samsung Internet"}, {"Whale/", "Whale"}, {"Edg/", "Edge"}, {"EdgA/", "Edge"}, {"OPR/", "Opera"},
+                                                          {"CriOS/", "Chrome"}, {"FxiOS/", "Firefox"}, {"Firefox/", "Firefox"}, {"Chrome/", "Chrome"}, {"Version/", "Safari"}};
+    for (auto& b : bs) if (ua.find(b.key) != std::string::npos) { br = b.name; const std::string v = verAfter(ua, b.key); if (!v.empty()) br += " " + v; break; }
+    u.name = br.empty() ? os : os + " · " + br;
+    return u;
+}
+static std::string helloVal(const std::string& h, const char* k) {
+    const std::string n = std::string(k) + "=";
+    size_t p = 0;
+    while (p < h.size()) {
+        size_t e = h.find('&', p); if (e == std::string::npos) e = h.size();
+        if (h.compare(p, n.size(), n) == 0) {
+            std::string v = h.substr(p + n.size(), e - p - n.size()), o;
+            for (size_t i = 0; i < v.size(); ++i) { if (v[i] == '%' && i + 2 < v.size()) { o += (char)strtol(v.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; } else if (v[i] == '+') o += ' '; else o += v[i]; }
+            return o;
+        }
+        p = e + 1;
+    }
+    return {};
+}
+static std::string ago(double sec) {   // "12초" · "3분" · "1시간 5분"
+    sec = std::max(0.0, sec);
+    if (sec < 60) return trf("%d초", (int)sec);
+    if (sec < 3600) return trf("%d분", (int)(sec / 60));
+    return trf("%d시간 %d분", (int)(sec / 3600), (int)((long long)sec % 3600 / 60));
+}
+static void deviceIcon(ImDrawList* dl, ImVec2 c, float r, int kind, ImU32 col) {
+    const float th = std::max(1.0f, px(1.6f));
+    if (kind == 1) { dl->AddRect(ImVec2(c.x - r * 0.5f, c.y - r * 0.9f), ImVec2(c.x + r * 0.5f, c.y + r * 0.9f), col, r * 0.2f, 0, th); dl->AddLine(ImVec2(c.x - r * 0.15f, c.y + r * 0.62f), ImVec2(c.x + r * 0.15f, c.y + r * 0.62f), col, th); }
+    else if (kind == 2) { dl->AddRect(ImVec2(c.x - r * 0.72f, c.y - r * 0.9f), ImVec2(c.x + r * 0.72f, c.y + r * 0.9f), col, r * 0.16f, 0, th); dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.68f), r * 0.07f, col); }
+    else { dl->AddRect(ImVec2(c.x - r * 0.9f, c.y - r * 0.66f), ImVec2(c.x + r * 0.9f, c.y + r * 0.42f), col, r * 0.12f, 0, th); dl->AddLine(ImVec2(c.x - r * 0.35f, c.y + r * 0.82f), ImVec2(c.x + r * 0.35f, c.y + r * 0.82f), col, th); dl->AddLine(ImVec2(c.x, c.y + r * 0.42f), ImVec2(c.x, c.y + r * 0.82f), col, th); }
+}
+}  // namespace rmui
+
+static int gAdminAsk = -1; static std::string gAdminAskName;   // 관리자 권한 확인 창 (기기 id)
+static void PageRemote(float w, float h) {
+    (void)w; (void)h;
+    Cols c(3);
+    static float topNeed = 0, devNeed = 0;
+    const float topH = std::max(topNeed, px(320));
+    // 연결
+    BeginCard(T("연결"), c.width(2), topH, nullptr, T("같은 Wi-Fi(공유기)에 있는 기기만 접속할 수 있어요"));
+    {
+        const float tw = ImGui::GetContentRegionAvail().x;
+        {
+            bool on = g.remoteOn;
+            if (Toggle("remoteon", &on)) act::remoteEnable(on);
+            ImGui::SameLine(0, px(12)); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(1));
+            FontScope f(FB, 14.5f);
+            TextCol(C_TEXT, "%s", g.remoteOn ? T("리모컨 켜짐") : T("리모컨 꺼짐"));
+        }
+        ImGui::Dummy(ImVec2(0, px(4)));
+        FontScope f(F, 13.0f);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + tw);
+        if (!g.remoteErr.empty()) TextCol(IM_COL32(240, 120, 110, 255), "%s", g.remoteErr.c_str());
+        if (!g.remoteOn) {
+            TextCol(C_DIM, "%s", T("켜면 이 PC에 작은 웹 서버를 열어, 같은 Wi-Fi에 있는 휴대폰이나 다른 PC의 브라우저로 KaraEnv를 조작할 수 있어요. 앱을 설치할 필요는 없어요."));
+        } else {
+            TextCol(C_DIM, "%s", T("휴대폰 카메라로 QR 코드를 찍거나, 같은 Wi-Fi의 기기 브라우저에 아래 주소를 입력하세요. 재생·예약 목록·보컬 효과·노래방 모드를 조작할 수 있어요."));
+            ImGui::Dummy(ImVec2(0, px(6)));
+            if (g.remoteUrls.empty() && g.remoteNetPublic) TextCol(IM_COL32(240, 160, 90, 255), "%s", T("연결된 네트워크가 모두 '공용'이라 접속을 막았어요. 집 Wi-Fi라면 Windows 설정 → 네트워크 및 인터넷에서 이 네트워크를 '개인 네트워크'로 바꿔 주세요."));
+            else if (g.remoteUrls.empty()) TextCol(C_FAINT, "%s", T("네트워크 주소를 찾지 못했어요. Wi-Fi나 유선 네트워크에 연결돼 있는지 확인해 주세요."));
+            for (size_t i = 0; i < g.remoteUrls.size() && i < 3; ++i) {   // 주소 (첫 줄은 상자로 강조)
+                const std::string& u = g.remoteUrls[i];
+                if (i == 0) {
+                    FontScope fm(FB, 14.0f);
+                    const ImVec2 a = ImGui::GetCursorScreenPos(), ts = ImGui::CalcTextSize(u.c_str());
+                    const ImVec2 b(a.x + std::min(tw, ts.x + px(28)), a.y + px(40));
+                    ImGui::GetWindowDrawList()->AddRectFilled(a, b, C_CARD2, px(10));
+                    ImGui::GetWindowDrawList()->AddText(ImVec2(a.x + px(14), a.y + (px(40) - ts.y) / 2), C_TEXT, u.c_str());
+                    ImGui::Dummy(ImVec2(b.x - a.x, px(40)));
+                } else { FontScope fm(F, 12.5f); TextCol(C_FAINT, "%s", u.c_str()); }
+            }
+            ImGui::Dummy(ImVec2(0, px(4)));
+            if (!g.remoteUrls.empty()) { if (Button(T("주소 복사"), true, 0, 36)) { ImGui::SetClipboardText(g.remoteUrls[0].c_str()); g.notify(T("주소를 복사했어요"), 1.6); } ImGui::SameLine(0, px(8)); }
+            if (Button(T("접속 코드 새로 만들기"), false, 0, 36)) act::remoteNewKey();
+            ImGui::SetItemTooltip("%s", T("주소를 아는 다른 사람이 조작하지 못하게 코드를 바꿉니다. 연결돼 있던 기기는 새 QR 코드로 다시 접속해야 해요."));
+            ImGui::Dummy(ImVec2(0, px(6)));
+            FontScope f2(F, 12.0f);
+            TextCol(C_FAINT, "%s", T("처음 켤 때 Windows 방화벽 창이 뜨면 '개인 네트워크'에 허용해 주세요. 주소의 접속 코드를 아는 기기만 조작할 수 있어요."));
+            if (g.remoteNetPublic && !g.remoteUrls.empty()) TextCol(C_FAINT, "%s", T("'공용' 네트워크(카페 Wi-Fi 등)로 오는 접속은 막아요."));
+        }
+        // 아무도 안 쓰면 자동으로 끄기
+        ImGui::Dummy(ImVec2(0, px(10)));
+        {
+            FontScope fl(F, 12.5f); TextCol(C_DIM, "%s", T("아무도 쓰지 않으면 자동으로 끄기"));
+            const char* idle[] = {T("끄지 않음"), T("15분"), T("30분"), T("1시간")};
+            static const int mins[] = {0, 15, 30, 60};
+            int cur = 0; for (int i = 0; i < 4; ++i) if (g.remoteIdleMin == mins[i]) cur = i;
+            const int r = Segmented("rmidle", cur, idle, 4, std::min(420.0f, tw / S), 32);
+            if (r >= 0 && r != cur) { g.remoteIdleMin = mins[r]; act::remoteIdleChanged(); }
+        }
+        ImGui::PopTextWrapPos();
+        topNeed = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + px(18);
+    }
+    EndCard(); c.next(2);
+    // QR 코드 (흰 칸 + 테두리)
+    BeginCard(T("QR 코드"), c.width(), topH, nullptr, nullptr);
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const float aw = ImGui::GetContentRegionAvail().x, ah = topH - (ImGui::GetCursorPosY()) - px(52);
+        const float qs = std::max(px(120), std::min({aw, ah, px(230)}));
+        const ImVec2 q0(p0.x + (aw - qs) / 2, p0.y), q1(q0.x + qs, q0.y + qs);
+        static std::string qrFor; static std::vector<bool> mods; static int qn = 0;
+        const std::string url = g.remoteOn && !g.remoteUrls.empty() ? g.remoteUrls[0] : std::string();
+        if (url != qrFor) {
+            qrFor = url; mods.clear(); qn = 0;
+            if (!url.empty()) {
+                const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(url.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+                qn = qr.getSize(); mods.resize((size_t)qn * qn);
+                for (int y = 0; y < qn; ++y) for (int x = 0; x < qn; ++x) mods[(size_t)y * qn + x] = qr.getModule(x, y);
+            }
+        }
+        if (qn > 0) {
+            dl->AddRectFilled(q0, q1, IM_COL32(255, 255, 255, 255), px(14));
+            const float m = std::floor((qs - px(24)) / qn), side = m * qn, ox = std::floor(q0.x + (qs - side) / 2), oy = std::floor(q0.y + (qs - side) / 2);   // 칸 크기를 정수로 (흐리지 않게)
+            for (int y = 0; y < qn; ++y) for (int x = 0; x < qn; ++x)
+                if (mods[(size_t)y * qn + x]) dl->AddRectFilled(ImVec2(ox + x * m, oy + y * m), ImVec2(ox + (x + 1) * m, oy + (y + 1) * m), IM_COL32(0, 0, 0, 255));
+        } else {
+            dl->AddRectFilled(q0, q1, C_CARD2, px(14));
+            DrawIcon(dl, IC_PHONE, ImVec2((q0.x + q1.x) / 2, (q0.y + q1.y) / 2 - px(10)), px(16), C_FAINT, 1.6f);
+            FontScope fq(F, 12.5f);
+            const char* t = g.remoteOn ? T("주소 없음") : T("꺼짐");
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(ImVec2((q0.x + q1.x - ts.x) / 2, (q0.y + q1.y) / 2 + px(14)), C_FAINT, t);
+        }
+        dl->AddRect(ImVec2(q0.x - px(1), q0.y - px(1)), ImVec2(q1.x + px(1), q1.y + px(1)), C_LINE, px(15), 0, std::max(1.0f, px(1.5f)));   // 테두리
+        ImGui::Dummy(ImVec2(aw, qs + px(12)));
+        FontScope f(F, 12.5f);
+        const char* cap = g.remoteOn ? T("휴대폰 카메라로 찍으면 바로 열려요") : T("리모컨을 켜면 QR 코드가 나와요");
+        const float cwid = ImGui::CalcTextSize(cap).x;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (aw - cwid) / 2));
+        TextCol(C_FAINT, "%s", cap);
+    }
+    EndCard(); c.next();
+    // 접속한 기기
+    char sub[128]; snprintf(sub, sizeof sub, T("연결된 기기 %d대"), (int)g.remoteDevices.size());
+    BeginCard(T("접속한 기기"), c.width(3), std::max(devNeed, px(150)), nullptr, sub);
+    {
+        const float tw = ImGui::GetContentRegionAvail().x;
+        if (g.remoteDevices.empty()) {
+            FontScope f(F, 13.0f);
+            TextCol(C_FAINT, "%s", g.remoteOn ? T("아직 접속한 기기가 없어요. QR 코드를 찍어 접속해 보세요.") : T("리모컨이 꺼져 있어요."));
+        }
+        const double now = (double)time(nullptr);
+        for (size_t i = 0; i < g.remoteDevices.size(); ++i) {
+            const auto& d = g.remoteDevices[i];
+            ImGui::PushID(d.id);
+            const std::string plat = rmui::helloVal(d.hello, "plat"), touch = rmui::helloVal(d.hello, "touch");
+            const rmui::UaInfo ui = rmui::parseUa(d.userAgent, touch == "1" ? plat + " touch" : plat);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 a = ImGui::GetCursorScreenPos();
+            const float rowH = px(118);
+            dl->AddRectFilled(a, ImVec2(a.x + tw, a.y + rowH), C_CARD2, px(14));
+            // 아이콘
+            const ImVec2 ic(a.x + px(36), a.y + px(36));
+            dl->AddCircleFilled(ic, px(22), C_CARD, 32);
+            rmui::deviceIcon(dl, ic, px(11), ui.kind, C_TEXT);
+            dl->AddCircleFilled(ImVec2(ic.x + px(16), ic.y + px(16)), px(5), now - d.last < 6 || d.transport == "WebSocket" ? IM_COL32(90, 210, 130, 255) : C_FAINT, 16);
+            // 이름 · 한 줄 요약
+            const float x0 = a.x + px(72);
+            { FontScope f(FB, 15.0f); dl->AddText(ImVec2(x0, a.y + px(16)), C_TEXT, ui.name.c_str()); }
+            {
+                FontScope f(F, 12.5f);
+                std::string l1 = d.ip + "  ·  " + d.transport + "  ·  " + trf("%s째 연결", rmui::ago(now - d.since).c_str());
+                if (d.rttMs >= 0) l1 += "  ·  " + trf("지연 %d ms", (int)std::lround(d.rttMs));
+                dl->AddText(ImVec2(x0, a.y + px(40)), C_DIM, l1.c_str());
+            }
+            // 자세히: 칸 4개씩
+            {
+                FontScope f(F, 12.0f);
+                const std::string scr = rmui::helloVal(d.hello, "scr"), dpr = rmui::helloVal(d.hello, "dpr");
+                const std::string items[][2] = {
+                    {T("화면"), scr.empty() ? "-" : scr + (dpr.empty() ? "" : " @" + dpr + "x")},
+                    {T("언어 · 시간대"), rmui::helloVal(d.hello, "lang").empty() ? "-" : rmui::helloVal(d.hello, "lang") + " · " + rmui::helloVal(d.hello, "tz")},
+                    {T("터치"), touch.empty() ? "-" : (touch == "1" ? T("있음") : T("없음"))},
+                    {T("보낸 명령 · 마지막 활동"), trf("%d개 · %s 전", d.commands, rmui::ago(now - d.last).c_str())},
+                };
+                const float colW = (tw - px(72) - px(262)) / 4;
+                for (int k = 0; k < 4; ++k) {
+                    const float x = x0 + k * colW;
+                    dl->PushClipRect(ImVec2(x, a.y), ImVec2(x + colW - px(10), a.y + rowH), true);
+                    dl->AddText(ImVec2(x, a.y + px(70)), C_FAINT, items[k][0].c_str());
+                    dl->AddText(ImVec2(x, a.y + px(88)), C_TEXT, items[k][1].c_str());
+                    dl->PopClipRect();
+                }
+            }
+            // 권한 (관리자 · 일반 · 게스트) · 끊기
+            {
+                const float segW = 234;
+                const ImVec2 sp(a.x + tw - px(16) - px(segW), a.y + px(16));
+                ImGui::SetCursorScreenPos(sp);
+                const char* roles[] = {T("관리자"), T("일반"), T("게스트")};
+                const int cur = 2 - std::clamp(d.role, 0, 2);
+                const int r = Segmented("role", cur, roles, 3, segW, 34);
+                dl->AddRect(ImVec2(sp.x - px(1), sp.y - px(1)), ImVec2(sp.x + px(segW) + px(1), sp.y + px(34) + px(1)), C_LINE, px(18), 0, std::max(1.0f, px(1.0f)));
+                if (ImGui::IsItemHovered() || (ImGui::IsMouseHoveringRect(sp, ImVec2(sp.x + px(segW), sp.y + px(34)))))
+                    ImGui::SetTooltip("%s", T("관리자: 모든 조작 · 일반: 곡 예약, 재생·정지, 이전/다음 곡, 재생 바, 키·템포, 간주 점프, 한 소절 이동 · 게스트: 곡 검색·예약만"));
+                if (r >= 0 && r != cur) {
+                    if (r == 0) { gAdminAsk = d.id; gAdminAskName = ui.name; }   // 관리자는 한 번 더 확인
+                    else act::remoteSetRole(d.id, 2 - r);
+                }
+            }
+            ImGui::SetCursorScreenPos(ImVec2(a.x + tw - px(16) - px(110), a.y + rowH - px(16) - px(34)));
+            if (Button(T("연결 끊기"), false, 110, 34)) act::remoteBlock(d.id);
+            ImGui::SetItemTooltip("%s", T("이 기기의 연결을 끊고 막아요. 접속 코드를 새로 만들면 다시 접속할 수 있어요."));
+            ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + rowH + px(10)));
+            ImGui::Dummy(ImVec2(tw, 0));
+            ImGui::PopID();
+        }
+        devNeed = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + px(14);
+    }
+    EndCard();
+    // 관리자 권한 확인 창
+    if (gAdminAsk >= 0 && !ImGui::IsPopupOpen(T("관리자 권한"))) ImGui::OpenPopup(T("관리자 권한"));
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(px(460), ds.x * 0.9f), 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(18)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(14));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(C_POPUP));
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, gLightNow ? ImVec4(0.1f, 0.1f, 0.15f, 0.35f) : ImVec4(0, 0, 0, 0.6f));
+    if (ImGui::BeginPopupModal(T("관리자 권한"), nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize)) {
+        { FontScope f(FB, 17.0f); TextCol(C_WHITE, "%s", T("관리자 권한을 줄까요?")); }
+        ImGui::Dummy(ImVec2(0, px(2)));
+        {
+            FontScope f(F, 13.0f);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(px(420), ds.x * 0.9f - px(40)));
+            TextCol(C_TEXT, "%s", gAdminAskName.c_str());
+            TextCol(C_DIM, "%s", T("이 기기에서 보컬 효과, 녹음, 예약 목록 지우기, 노래방 모드와 화면 설정까지 프로그램의 모든 조작을 할 수 있게 돼요. 믿을 수 있는 기기에만 주세요."));
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::Dummy(ImVec2(0, px(8)));
+        if (Button(T("관리자로 바꾸기"), true, 0, 36)) { act::remoteSetRole(gAdminAsk, 2); gAdminAsk = -1; ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(0, px(8));
+        if (Button(T("취소"), false, 0, 36) || ImGui::IsKeyPressed(ImGuiKey_Escape)) { gAdminAsk = -1; ImGui::CloseCurrentPopup(); }
+        bool alive = false; for (auto& d : g.remoteDevices) if (d.id == gAdminAsk) alive = true;
+        if (gAdminAsk >= 0 && !alive) { gAdminAsk = -1; ImGui::CloseCurrentPopup(); }   // 그 사이 끊긴 기기
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+}
+
 static void PageSettings(float w, float h) {
     (void)w; (void)h;
     Cols c(2);
@@ -3572,9 +3995,9 @@ static void guiDrawMain() {
                       (gPage == 0 || gPage == 7) ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse) : 0);
     ImGui::PopStyleVar();
     {
-        const char* titles[] = {T("노래방"), T("보컬"), T("공간"), T("피치"), T("녹음"), T("프리셋"), T("설정"), T("도움말")};
+        const char* titles[] = {T("노래방"), T("보컬"), T("공간"), T("피치"), T("녹음"), T("프리셋"), T("설정"), T("도움말"), T("리모컨")};
         const char* subs[] = {T("유튜브 링크나 파일로 바로 노래"), T("입력 · EQ · 컴프레서 · 디에서 · 하울링 억제"), T("리버브 · 에코 · 더블러/코러스"),
-                                     T("키 변경 · 오토튠 · 화음"), T("내 노래를 파일로"), T("자주 쓰는 소리를 저장"), T("장치 · 두 번째 출력 · 유튜브 도구"), T("KaraEnv의 모든 기능 (F1)")};
+                                     T("키 변경 · 오토튠 · 화음"), T("내 노래를 파일로"), T("자주 쓰는 소리를 저장"), T("장치 · 두 번째 출력 · 유튜브 도구"), T("KaraEnv의 모든 기능 (F1)"), T("같은 Wi-Fi에서 휴대폰·PC 브라우저로 조작")};
         { FontScope f(FB, 26.0f); TextCol(C_WHITE, "%s", titles[gPage]); }
         ImGui::SameLine(0, px(14));
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(10));
@@ -3590,6 +4013,7 @@ static void guiDrawMain() {
         case 4: PageRecord(cw, ch); break;
         case 5: PagePresets(cw, ch); break;
         case 7: help::Page(cw, ch); break;
+        case 8: PageRemote(cw, ch); break;
         default: PageSettings(cw, ch); break;
     }
     ImGui::EndChild();
@@ -3608,6 +4032,7 @@ static void guiDrawMain() {
     LyricsEditorPopup();
     if (lyexp::open && !lyexp::fromEditor) LyricsExportPopup();
     YtSearchPopup();
+    PlaylistPopup();
     MetaEditPopup();
     UpdatePopup();
     DrawDropOverlay();
@@ -3645,4 +4070,469 @@ void guiSplashTest(float elapsed) { gSplashOff = elapsed < 0; gSplashT0 = elapse
 void guiDraw() {
     guiDrawMain();
     DrawSplash();
+}
+
+// ====================================================================== 리모컨 (스마트폰·다른 PC 브라우저)
+//  상태를 JSON 으로 만들고(UI 스레드), 브라우저가 보낸 명령(c=play&id=3 꼴)을 실행. 서버는 win/remote_server.cpp
+static int gRemotePlayWhenReady = -1;   // 리모컨의 '바로 재생': 받기가 끝나면 틀 예약 번호
+namespace rmt {
+static void js(std::string& o, const std::string& s) {   // JSON 문자열
+    o += '"';
+    for (unsigned char c : s) {
+        if (c == '"') o += "\\\""; else if (c == '\\') o += "\\\\";
+        else if (c == '\n') o += "\\n"; else if (c == '\r') o += "\\r"; else if (c == '\t') o += "\\t";
+        else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += (char)c;
+    }
+    o += '"';
+}
+static void jn(std::string& o, double v, int dec = 3) { char b[48]; snprintf(b, sizeof b, "%.*f", dec, std::isfinite(v) ? v : 0.0); o += b; }
+static void jb(std::string& o, bool v) { o += v ? "true" : "false"; }
+static void key(std::string& o, const char* k) { if (o.back() != '{' && o.back() != '[') o += ','; o += '"'; o += k; o += "\":"; }
+// 조절값 표: 페이지의 카드·슬라이더
+struct Param { const char* id; int card; const char* label; int kind; void* ptr; float lo, hi, step; int dec; float mul; const char* unit; };   // kind 0 실수 · 1 켬/끔 · 2 고르기
+struct Card { const char* title; AB* on; };
+static const Card* cards(int& n) {
+    static const Card c[] = {{"입력", nullptr}, {"EQ", &g.p.eqOn}, {"컴프레서", &g.p.compOn}, {"디에서", &g.p.deessOn}, {"하울링 억제", &g.p.howlOn},
+                             {"내 목소리 키", nullptr}, {"오토튠", &g.p.autotuneOn}, {"화음", &g.p.harmOn}, {"리버브", &g.p.reverbOn}, {"에코", &g.p.echoOn},
+                             {"더블러 / 코러스", nullptr}, {"출력", nullptr}};
+    n = (int)(sizeof c / sizeof c[0]); return c;
+}
+static const Param* params(int& n) {
+    static const Param p[] = {
+        {"inGain", 0, "입력 게인", 0, &g.p.inputGainDb, -24, 24, 0.5f, 1, 1, "dB"},
+        {"gateOn", 0, "노이즈 게이트", 1, &g.p.gateOn, 0, 1, 1, 0, 1, ""},
+        {"gate", 0, "게이트", 0, &g.p.gateThreshDb, -80, -20, 1, 0, 1, "dB"},
+        {"eqLow", 1, "저음", 0, &g.p.eqLowDb, -12, 12, 0.5f, 1, 1, "dB"},
+        {"eqMid", 1, "중음", 0, &g.p.eqMidDb, -12, 12, 0.5f, 1, 1, "dB"},
+        {"eqHigh", 1, "고음", 0, &g.p.eqHighDb, -12, 12, 0.5f, 1, 1, "dB"},
+        {"presence", 1, "프레즌스", 0, &g.p.presence, 0, 1, 0.01f, 0, 100, "%"},
+        {"compTh", 2, "임계값", 0, &g.p.compThreshDb, -50, 0, 1, 0, 1, "dB"},
+        {"compRatio", 2, "비율", 0, &g.p.compRatio, 1, 12, 0.1f, 1, 1, ":1"},
+        {"compMakeup", 2, "메이크업", 0, &g.p.compMakeupDb, 0, 18, 0.5f, 1, 1, "dB"},
+        {"deessTh", 3, "임계값", 0, &g.p.deessThreshDb, -60, -6, 1, 0, 1, "dB"},
+        {"howlSens", 4, "감도", 0, &g.p.howlSens, 0, 1, 0.01f, 0, 100, "%"},
+        {"keyShift", 5, "내 목소리 키", 0, &g.p.keyShift, -12, 12, 1, 0, 1, ""},
+        {"atSpeed", 6, "보정 속도", 0, &g.p.atSpeed, 0, 1, 0.01f, 0, 100, "%"},
+        {"atAmount", 6, "보정 강도", 0, &g.p.atAmount, 0, 1, 0.01f, 0, 100, "%"},
+        {"harm1Db", 7, "볼륨", 0, &g.p.harm1Db, -24, 0, 0.5f, 1, 1, "dB"},
+        {"rvType", 8, "종류", 2, &g.p.reverbType, 0, RV_COUNT - 1, 1, 0, 1, ""},
+        {"rvMix", 8, "양", 0, &g.p.reverbMix, 0, 1, 0.01f, 0, 100, "%"},
+        {"rvDecay", 8, "길이", 0, &g.p.reverbDecay, 0.3f, 2.5f, 0.05f, 2, 1, "×"},
+        {"echoMix", 9, "양", 0, &g.p.echoMix, 0, 1, 0.01f, 0, 100, "%"},
+        {"echoFb", 9, "반복", 0, &g.p.echoFeedback, 0, 0.9f, 0.01f, 0, 100, "%"},
+        {"echoTime", 9, "시간", 0, &g.p.echoTimeMs, 40, 1500, 10, 0, 1, "ms"},
+        {"modMode", 10, "종류", 2, &g.p.modMode, 0, 2, 1, 0, 1, ""},
+        {"modMix", 10, "양", 0, &g.p.modMix, 0, 1, 0.01f, 0, 100, "%"},
+        {"voiceDb", 11, "내 목소리", 0, &g.p.voiceDb, -30, 12, 0.5f, 1, 1, "dB"},
+        {"mrDb", 11, "반주", 0, &g.p.mrDb, -40, 6, 0.5f, 1, 1, "dB"},
+    };
+    n = (int)(sizeof p / sizeof p[0]); return p;
+}
+static float pget(const Param& p) {
+    if (p.kind == 1) return ((AB*)p.ptr)->load() ? 1.0f : 0.0f;
+    if (p.kind == 2) return (float)((AI*)p.ptr)->load();
+    return ((AF*)p.ptr)->load();
+}
+static void pset(const Param& p, float v) {
+    v = std::clamp(v, p.lo, p.hi);
+    if (p.kind == 1) ((AB*)p.ptr)->store(v >= 0.5f);
+    else if (p.kind == 2) ((AI*)p.ptr)->store((int)std::lround(v));
+    else ((AF*)p.ptr)->store(v);
+}
+static std::string optNames(const Param& p) {   // 고르기 칸의 이름들 (JSON 배열)
+    std::string o = "[";
+    const int n = (int)p.hi + 1;
+    for (int i = 0; i < n; ++i) {
+        if (i) o += ',';
+        if (p.ptr == &g.p.reverbType) js(o, reverbTypeName(i));
+        else { const char* m[] = {T("끔"), T("더블러"), T("코러스")}; js(o, m[std::clamp(i, 0, 2)]); }
+    }
+    return o + "]";
+}
+static int curQueueId() { return g.song.loaded ? g.song.queueId : -1; }
+static std::string itemYtIdUi(const QueueItem& q) {   // 유튜브 영상 번호 (썸네일용)
+    if (!q.isUrl) return {};
+    if (!q.ytId.empty()) return q.ytId;
+    const std::string& u = q.source;
+    size_t p = u.find("v=");
+    if (p != std::string::npos) p += 2;
+    else if ((p = u.find("youtu.be/")) != std::string::npos) p += 9;
+    else if ((p = u.find("/shorts/")) != std::string::npos) p += 8;
+    else return {};
+    std::string id;
+    while (p < u.size() && (isalnum((unsigned char)u[p]) || u[p] == '-' || u[p] == '_')) id += u[p++];
+    return id.size() == 11 ? id : std::string();
+}
+}  // namespace rmt
+
+// 사용자가 고른 커버 그림의 표시 (경로가 바뀌면 달라짐 → 브라우저 캐시를 새로)
+static std::string artTag(const std::string& path) {
+    if (path.empty()) return {};
+    char b[24]; snprintf(b, sizeof b, "%llx", (unsigned long long)std::hash<std::string>{}(path)); return b;
+}
+std::string guiDeviceName(const std::string& ua) { return rmui::parseUa(ua, "").name; }
+void guiRemoteState(std::string& slow, std::string& fast) {
+    using namespace rmt;
+    if (gRemotePlayWhenReady >= 0) {   // '바로 재생': 다 받고 (보컬 분리를 하면 그것까지) 끝나면 틂
+        int st = -1, sep = 0;
+        { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == gRemotePlayWhenReady) { st = q.st; sep = q.sepState; } }
+        if (st < 0 || st == QueueItem::Failed) gRemotePlayWhenReady = -1;
+        else if (st == QueueItem::Ready && sep != QueueItem::SepWaiting && sep != QueueItem::SepRunning) {
+            if (g.song.queueId != gRemotePlayWhenReady) act::playQueue(gRemotePlayWhenReady);
+            gRemotePlayWhenReady = -1;
+        }
+    }
+    // ---- 빠른 상태: 재생 위치 · 가사 · 점수 · 레벨
+    std::string f = "{";
+    key(f, "pl"); jb(f, g.song.playing); key(f, "ld"); jb(f, g.song.loaded); key(f, "lo"); jb(f, g.song.loading);
+    key(f, "lm"); js(f, g.song.loadMsg);
+    key(f, "pos"); jn(f, g.song.posSec, 2); key(f, "len"); jn(f, g.song.lenSec, 2);
+    key(f, "key"); f += std::to_string(g.song.mrKey); key(f, "tempo"); jn(f, g.song.tempo, 2);
+    key(f, "pp"); jn(f, g.song.procProgress, 2);
+    {   // 가사 창: 지금 줄부터 4줄 (단어 시각 포함) — 브라우저가 시계를 이어 가며 부드럽게 칠함
+        key(f, "ly"); f += '{';
+        const auto L = g.lyrics.data;
+        const double t = g.song.posSec - g.lyrics.offset;
+        key(f, "off"); jn(f, g.lyrics.offset, 3);
+        key(f, "on"); jb(f, L && L->synced && !L->lines.empty());
+        key(f, "lines"); f += '[';
+        if (L && L->synced && !L->lines.empty()) {
+            const int i = std::max(0, L->lineAt(t));
+            for (int k = i; k < std::min((int)L->lines.size(), i + 4); ++k) {
+                const LyLine& l = L->lines[k];
+                if (f.back() != '[') f += ',';
+                f += '{'; key(f, "t"); jn(f, l.t, 3);
+                const double e = l.end > 0 ? l.end : (k + 1 < (int)L->lines.size() ? L->lines[k + 1].t : l.t + 6);
+                key(f, "e"); jn(f, e, 3);
+                key(f, "w"); f += '[';
+                for (auto& w : l.words) { if (f.back() != '[') f += ','; f += '['; jn(f, w.t, 3); f += ','; jn(f, w.end, 3); f += ','; js(f, w.text); f += ']'; }
+                f += ']';
+                if (l.words.empty()) { key(f, "x"); js(f, l.text); }
+                // 화면과 같은 3단: 원문(m) · 한자 위 후리가나(fu: [글자 시작, 글자 수, 읽기]) · 아래 한글 독음(sg: [원문 글자 수, 독음, 붙임])
+                std::vector<RubySeg> segs;
+                if (!l.ruby.empty()) segs = l.ruby; else segs.push_back({lineDisplay(l), ""});
+                std::string mainTxt; for (auto& sg : segs) mainTxt += sg.text;
+                key(f, "m"); js(f, mainTxt);
+                if (l.japanese) { key(f, "jp"); f += '1'; }
+                std::vector<Furi> fu;
+                if (g.lyrics.furiOn) fu = l.furi;
+                if (overOn() && !l.japanese) for (const auto& o : overReadings(mainTxt)) fu.push_back({o.start, o.len, o.kana});
+                if (!fu.empty()) {
+                    std::sort(fu.begin(), fu.end(), [](const Furi& a, const Furi& b) { return a.start < b.start; });
+                    auto cpAt = [&](size_t byte) { return cpCount(mainTxt.substr(0, std::min(byte, mainTxt.size()))); };
+                    key(f, "fu"); f += '['; uint32_t lastEnd = 0;
+                    for (const Furi& x : fu) {
+                        if (x.start + x.len > mainTxt.size() || x.start < lastEnd || x.len == 0) continue;   // 겹치면 앞의 것만
+                        lastEnd = x.start + x.len;
+                        if (f.back() != '[') f += ',';
+                        const int a = cpAt(x.start), b = cpAt(x.start + x.len);
+                        f += '['; f += std::to_string(a); f += ','; f += std::to_string(b - a); f += ','; js(f, x.kana); f += ']';
+                    }
+                    f += ']';
+                }
+                if (g.lyrics.rubyOn && !l.ruby.empty() && g.lang != LANG_JA) {
+                    bool any = false; for (auto& sg : segs) if (!sg.ruby.empty()) any = true;
+                    if (any) {
+                        key(f, "sg"); f += '[';
+                        for (auto& sg : segs) { if (f.back() != '[') f += ','; f += '['; f += std::to_string(cpCount(sg.text)); f += ','; js(f, sg.ruby); f += ','; f += sg.glue ? '1' : '0'; f += ']'; }
+                        f += ']';
+                    }
+                }
+                f += '}';
+            }
+        }
+        f += "]}";
+    }
+    {   // (예전 페이지용) 지금 줄 · 다음 줄
+        std::string cur, nxt, rb; float frac = 0;
+        if (auto L = g.lyrics.data) {
+            const double t = g.song.posSec - g.lyrics.offset;
+            if (L->synced && !L->lines.empty()) {
+                const int i = L->lineAt(t);
+                if (i >= 0) {
+                    const LyLine& l = L->lines[i];
+                    const bool ended = l.end > 0 && t > l.end + 0.3;
+                    if (!ended) {
+                        cur = lineDisplay(l);
+                        frac = std::clamp(sungChars(l, t) / (float)std::max(1, cpCount(cur)), 0.0f, 1.0f);
+                        if (g.lyrics.rubyOn) for (auto& s : l.ruby) { if (!s.ruby.empty()) { if (!rb.empty() && !s.glue) rb += ' '; rb += s.ruby; } }
+                    }
+                    if (i + 1 < (int)L->lines.size()) nxt = lineDisplay(L->lines[i + 1]);
+                } else nxt = lineDisplay(L->lines[0]);
+            }
+        }
+        key(f, "ln"); js(f, cur); key(f, "rb"); js(f, rb); key(f, "lf"); jn(f, frac, 3); key(f, "nx"); js(f, nxt);
+    }
+    const bool fin = g.finalScore >= 0 && !g.song.playing;
+    key(f, "sc"); f += std::to_string(fin ? g.finalScore : (int)std::lround(g.scorer.liveScore(g.scoreMode)));
+    key(f, "scf"); jb(f, fin); key(f, "scon"); jb(f, g.scoring);
+    key(f, "rec"); jb(f, g.recording); key(f, "recs"); jn(f, g.recSec, 1);
+    key(f, "inPk"); jn(f, g.st.inPk, 3); key(f, "outPk"); jn(f, g.st.outPk, 3);
+    key(f, "toast"); js(f, act::now() < g.toastUntil ? g.toast : std::string());
+    {   // 예약 목록의 진행률만 (자주 바뀜)
+        key(f, "qp"); f += '[';
+        std::lock_guard<std::mutex> lk(g.qmx);
+        for (auto& q : g.queue) {
+            if (f.back() != '[') f += ',';
+            f += '['; f += std::to_string(q.id); f += ','; jn(f, q.progress, 2); f += ','; jn(f, q.sepProgress, 2); f += ']';
+        }
+        f += ']';
+    }
+    f += '}';
+    fast.swap(f);
+    // ---- 느린 상태: 곡 정보 · 목록 · 검색 · 효과 · 화면 설정 · 화면 글자
+    std::string s = "{";
+    key(s, "ver"); js(s, KARAENV_VERSION_SHORT);
+    key(s, "lang"); s += std::to_string(g.lang);
+    key(s, "title"); {
+        std::string t = g.song.title;
+        { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == g.song.queueId) t = q.displayTitle(); }
+        js(s, t);
+    }
+    key(s, "qid"); s += std::to_string(curQueueId());
+    key(s, "bpm"); jn(s, g.song.bpm, 0);
+    key(s, "keyName"); js(s, g.song.analyzed ? tjm::keyName(g.song.keyRoot + g.song.mrKey, g.song.keyMinor) : std::string());
+    {   // 앨범 커버: 사용자가 고른 그림(ut: 바뀌면 달라지는 표시, 웹은 /art 로 받음) 이 먼저, 없으면 유튜브 썸네일
+        std::string y, u; std::lock_guard<std::mutex> lk(g.qmx);
+        std::string au; bool auBad = false;   // 이 기기에서 듣기: 틀고 있는 파일 표시 (바뀌면 다시 받음) · 브라우저가 못 트는 형식
+        for (auto& q : g.queue) if (q.id == g.song.queueId) {
+            y = itemYtIdUi(q); u = artTag(q.userThumb);
+            if (g.song.loaded && q.st == QueueItem::Ready && !q.playPath().empty()) {
+                std::string ext = q.playPath(); const size_t d = ext.find_last_of('.'); ext = d == std::string::npos ? "" : ext.substr(d);
+                for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
+                if (ext == ".wma" || ext == ".avi" || ext.empty()) auBad = true; else au = artTag(q.playPath());
+            }
+        }
+        key(s, "thumb"); js(s, y); key(s, "ut"); js(s, u); key(s, "au"); js(s, au); key(s, "auBad"); jb(s, auBad);
+    }
+    {   // 예약 목록
+        key(s, "q"); s += '[';
+        std::lock_guard<std::mutex> lk(g.qmx);
+        for (auto& q : g.queue) {
+            if (s.back() != '[') s += ',';
+            s += '{';
+            key(s, "id"); s += std::to_string(q.id); key(s, "t"); js(s, q.displayTitle()); key(s, "st"); s += std::to_string((int)q.st);
+            key(s, "stage"); js(s, q.stage); key(s, "err"); js(s, q.err); key(s, "url"); jb(s, q.isUrl); key(s, "yt"); js(s, itemYtIdUi(q)); key(s, "ut"); js(s, artTag(q.userThumb));
+            key(s, "mv"); jb(s, q.mv); key(s, "sep"); s += std::to_string(q.sepState); key(s, "sk"); s += std::to_string(q.sepKind);
+            key(s, "sstage"); js(s, q.sepStage); key(s, "serr"); js(s, q.sepErr); key(s, "orig"); jb(s, q.useOrig);
+            s += '}';
+        }
+        s += ']';
+    }
+    key(s, "auto"); jb(s, g.autoNext); key(s, "sepMode"); s += std::to_string(g.sepMode); key(s, "sepAi"); jb(s, g.sepAiReady);
+    key(s, "tools"); jb(s, g.ytdlpFound); key(s, "toolsBusy"); jb(s, g.toolsBusy);
+    {   // 유튜브 검색 (리모컨에서 한 검색만, 프로그램 검색 창과 따로)
+        auto& Y = g.ytsRemote;
+        key(s, "ys"); s += '{';
+        key(s, "open"); jb(s, Y.open); key(s, "busy"); jb(s, Y.busy); key(s, "msg"); js(s, Y.busy && Y.msg == T("유튜브에서 찾는 중…") ? std::string() : Y.msg); key(s, "q"); js(s, Y.query);
+        key(s, "hits"); s += '[';
+        for (auto& h : Y.hits) {
+            if (s.back() != '[') s += ',';
+            s += '{'; key(s, "id"); js(s, h.id); key(s, "t"); js(s, h.title); key(s, "ch"); js(s, h.channel);
+            key(s, "dur"); jn(s, h.dur, 0); key(s, "views"); s += std::to_string(h.views); key(s, "added"); jb(s, h.added); s += '}';
+        }
+        s += "]}";
+    }
+    {   // 재생목록 (리모컨에서 연 것만): 웹이 곡을 골라 pladd 로 보냄
+        auto& P = g.plRemote;
+        key(s, "pl"); s += '{';
+        key(s, "open"); jb(s, P.open); key(s, "busy"); jb(s, P.busy); key(s, "gen"); s += std::to_string(P.gen);
+        key(s, "msg"); js(s, P.busy && P.msg == T("재생목록을 불러오는 중…") ? std::string() : P.msg); key(s, "title"); js(s, P.title);
+        key(s, "items"); s += '[';
+        for (auto& it : P.items) {
+            if (s.back() != '[') s += ',';
+            s += '['; js(s, it.id); s += ','; js(s, it.title); s += ','; js(s, it.channel); s += ','; jn(s, it.dur, 0); s += ','; s += it.avail ? '1' : '0'; s += ']';
+        }
+        s += "]}";
+    }
+    {   // 효과
+        key(s, "vk"); jb(s, g.karaoke); key(s, "bypass"); jb(s, g.p.bypass.load()); key(s, "mute"); jb(s, g.p.mute.load());
+        int nc = 0; const Card* C = cards(nc);
+        key(s, "cards"); s += '[';
+        for (int i = 0; i < nc; ++i) { if (s.back() != '[') s += ','; s += '{'; key(s, "t"); js(s, C[i].title[0] == 'E' ? std::string(C[i].title) : std::string(T(C[i].title))); key(s, "on"); if (C[i].on) jb(s, C[i].on->load()); else s += "null"; s += '}'; }
+        s += ']';
+        int np = 0; const Param* P = params(np);
+        key(s, "params"); s += '[';
+        for (int i = 0; i < np; ++i) {
+            const Param& p = P[i];
+            if (s.back() != '[') s += ',';
+            s += '{'; key(s, "id"); js(s, p.id); key(s, "c"); s += std::to_string(p.card); key(s, "l"); js(s, T(p.label)); key(s, "k"); s += std::to_string(p.kind);
+            key(s, "v"); jn(s, pget(p), 4); key(s, "lo"); jn(s, p.lo, 3); key(s, "hi"); jn(s, p.hi, 3); key(s, "st"); jn(s, p.step, 3);
+            key(s, "d"); s += std::to_string(p.dec); key(s, "m"); jn(s, p.mul, 1); key(s, "u"); js(s, p.unit);
+            if (p.kind == 2) { key(s, "o"); s += optNames(p); }
+            s += '}';
+        }
+        s += ']';
+        key(s, "presets"); s += '[';
+        for (int i = 0; i < act::builtinPresetCount(); ++i) { if (s.back() != '[') s += ','; js(s, T(act::builtinPresetName(i))); }
+        s += ']';
+        key(s, "upresets"); s += '[';
+        for (auto& n : g.userPresets) { if (s.back() != '[') s += ','; js(s, n); }
+        s += ']';
+        key(s, "curPreset"); js(s, g.currentPreset);
+    }
+    {   // 화면
+        key(s, "tj"); jb(s, g.tj.on); key(s, "tjLyr"); jb(s, g.tj.lyricsOn); key(s, "kLyr"); jb(s, g.kLyrics); key(s, "ruby"); jb(s, g.lyrics.rubyOn); key(s, "furi"); jb(s, g.lyrics.furiOn); key(s, "live"); jb(s, g.tj.liveScore);
+        key(s, "graph"); jb(s, g.pitchGraphOn); key(s, "kVideo"); jb(s, g.kVideo); key(s, "big"); jn(s, g.tj.bigLyrics, 2);
+        key(s, "bg"); s += std::to_string(g.tj.bg);
+        key(s, "bgs"); s += '[';
+        for (int k = 0; k < kBgCount; ++k) {
+            const int b = kBgOrder[k];
+            if ((b == 8 && g.tj.bgImage.empty()) || (b == 9 && g.tj.bgVideo.empty())) continue;
+            if (s.back() != '[') s += ',';
+            s += '['; s += std::to_string(b); s += ','; js(s, bgName(b)); s += ']';
+        }
+        s += ']';
+        key(s, "style"); s += std::to_string(g.lyrics.style); key(s, "lscale"); jn(s, g.lyrics.scale, 2); key(s, "off"); jn(s, g.lyrics.offset, 2);
+        key(s, "lstat"); js(s, g.lyrics.status); key(s, "theme"); s += std::to_string(g.theme); key(s, "smode"); s += std::to_string(g.scoreMode);
+        key(s, "guide"); jb(s, g.lyrics.guide.active);
+    }
+    {   // 페이지 글자 (화면 언어에 맞춤)
+        key(s, "ui"); s += '{';
+        const char* kv[][2] = {
+            {"now", "재생"}, {"queue", "예약 목록"}, {"fx", "보컬"}, {"screen", "화면"}, {"noSong", "노래할 곡을 골라 주세요"},
+            {"search", "유튜브 링크 또는 제목·가수로 검색"}, {"add", "추가"}, {"find", "검색"}, {"reserve", "예약"}, {"reserved", "예약됨"},
+            {"autoNext", "자동으로 다음 곡"}, {"sep", "내려받을 때 보컬 분리"}, {"sep0", "보컬 분리 안 함"}, {"sep1", "보컬 분리 (빠름)"}, {"sep2", "AI 보컬 분리 (고음질)"},
+            {"orig", "원본"}, {"mr", "MR"}, {"retry", "다시 시도"}, {"mv", "뮤직 비디오"}, {"jump", "간주 점프"}, {"key", "MR 키"}, {"tempo", "템포"},
+            {"vk", "VOCAL EFFECT"}, {"bypass", "바이패스"}, {"mute", "음소거"}, {"presets", "기본 프리셋"}, {"upresets", "내 프리셋"},
+            {"tj", "노래방 모드"}, {"lyr", "싱크 가사"}, {"live", "실시간 채점"}, {"graph", "음정 그래프"}, {"kvideo", "유튜브 영상"},
+            {"bg", "노래방 모드 배경"}, {"big", "노래방 모드 가사 크기 (실시간 채점 꺼짐)"}, {"lsize", "가사 크기"}, {"sync", "가사 싱크"}, {"tap", "탭 싱크"},
+            {"style", "스타일"}, {"rec", "녹음"}, {"score", "점수"}, {"theme", "테마"}, {"t0", "나이트 모드"}, {"t1", "라이트 모드"}, {"t2", "윈도우 설정 따름"},
+            {"st0", "TJ 스타일"}, {"st1", "KY 스타일"}, {"st2", "모던"}, {"st3", "JS 스타일"}, {"wait", "대기"}, {"fail", "오류"}, {"empty", "예약한 곡이 없어요"},
+            {"close", "닫기"}, {"conn", "PC에 연결하는 중…"}, {"lost", "PC와 연결이 끊겼어요 · 다시 연결하는 중"}, {"confirm", "맞아요"}, {"guideQ", "첫 소절 싱크가 맞나요?"},
+            {"smode", "채점"}, {"sm0", "상냥함"}, {"sm1", "보통"}, {"sm2", "엄격함"}, {"remote", "리모컨"}, {"recOn", "녹음 중"},
+            {"playNow", "바로 재생"}, {"rtheme", "리모컨 화면 테마"}, {"appTheme", "프로그램 테마"}, {"rt0", "기기 설정 따름"}, {"rt1", "다크"}, {"rt2", "라이트"},
+            {"noLyr", "싱크 가사가 없어요"}, {"vol", "볼륨"}, {"results", "검색 결과"}, {"display", "표시"}, {"lyrics", "가사"}, {"blocked", "PC에서 이 기기의 연결을 막았어요"},
+            {"order", "순서"}, {"remove", "지우기"}, {"playing", "재생 중"}, {"connected", "연결됨"}, {"offline", "연결 끊김"}, {"play", "재생"}, {"lyBig", "가사 창 크게"}, {"lySmall", "가사 창 작게"}, {"lyFull", "전체 화면"}, {"lyExit", "전체 화면 끝내기"}, {"lyGrip", "끌어서 가사 창 높이 바꾸기 · 두 번 누르면 처음 크기"},
+            {"reauth", "접속 코드가 바뀌었거나 연결이 막혔어요. PC의 QR 코드를 다시 찍어 주세요."}, {"lsFull", "지금 듣는 기기가 많아요 (최대 6대) · 잠시 뒤 다시 해 볼게요"},
+            {"pl", "재생목록"}, {"plSel", "{n}곡 중 {m}곡 선택"}, {"selAll", "모두 선택"}, {"selNone", "모두 해제"}, {"plAdd", "{m}곡 예약"}, {"plNA", "볼 수 없는 영상 (비공개·삭제)"}, {"plLoad", "재생목록을 불러오는 중…"},
+            {"listen", "이 기기에서 듣기"}, {"lsSub", "PC에서 트는 반주를 이 기기로 받아 PC와 맞춰 틀어요 (마이크 목소리·보컬 이펙트는 빠져요)"},
+            {"lsUnmute", "소리 켜기"}, {"lsWait", "곡을 틀면 받기 시작해요"}, {"lsBad", "이 곡은 브라우저에서 틀 수 없는 형식이에요"}, {"lsErr", "곡을 받지 못했어요"},
+            {"lsTap", "브라우저가 소리를 막았어요"}, {"lsTapB", "눌러서 소리 켜기"}, {"lsLoad", "받는 중"}, {"lsReady", "준비됨"},
+            {"lsKey", "키 변경은 이 기기 소리에 반영되지 않아요"}, {"lsSync", "소리 맞추기 (빠르게 +)"},
+            {"rGuest", "게스트"}, {"rUser", "일반"}, {"rAdmin", "관리자"}, {"roleIs", "이 기기 권한"},
+            {"guestNote", "게스트는 곡 검색과 예약만 할 수 있어요. 더 많은 조작이 필요하면 PC의 '리모컨' 탭에서 이 기기의 권한을 바꿔 주세요."},
+            {"userNote", "일반 권한: 재생·정지, 이전/다음 곡, 재생 바, 키·템포, 간주 점프, 한 소절 이동과 곡 예약을 할 수 있어요."},
+            {"rubyL", g.lang == LANG_JA ? "한국어·영어 가사 위에 가타카나 읽기" : "일본어 가사 아래에 한글 독음"}, {"furiL", "한자 위에 후리가나"}, {"tools", "유튜브 도구를 처음 한 번 받는 중이에요 (1~2분) · 끝나면 바로 검색해요"},
+        };
+        for (auto& p : kv) { key(s, p[0]); js(s, T(p[1])); }
+        s += '}';
+    }
+    s += '}';
+    slow.swap(s);
+}
+
+namespace rmt {
+// 리모컨에서 온 주소는 유튜브만 (PC 가 다른 주소 — 공유기 관리 페이지 같은 집 안 기기 — 에 접속하지 않게)
+bool youtubeOnly(const std::string& u) {
+    std::string r;
+    if (u.rfind("https://", 0) == 0) r = u.substr(8); else if (u.rfind("http://", 0) == 0) r = u.substr(7); else return false;
+    const size_t e = r.find_first_of("/?#"); std::string host = r.substr(0, e);
+    if (host.find('@') != std::string::npos || host.find('\\') != std::string::npos) return false;
+    const size_t c = host.find(':'); if (c != std::string::npos) host = host.substr(0, c);   // 포트는 빼고 비교 (주소는 그대로)
+    for (auto& ch : host) ch = (char)tolower((unsigned char)ch);
+    if (u.find('\\') != std::string::npos || u.size() > 500) return false;
+    static const char* ok[] = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"};
+    for (const char* h : ok) if (host == h) return c == std::string::npos;   // 포트가 붙은 주소는 받지 않음
+    return false;
+}
+}
+void guiRemoteExec(const std::string& cmd) {
+    using namespace rmt;
+    auto get = [&](const char* k) -> std::string {
+        const std::string n = std::string(k) + "=";
+        size_t p = 0;
+        while (p < cmd.size()) {
+            size_t e = cmd.find('&', p); if (e == std::string::npos) e = cmd.size();
+            if (cmd.compare(p, n.size(), n) == 0) {
+                std::string v = cmd.substr(p + n.size(), e - p - n.size()), o;
+                for (size_t i = 0; i < v.size(); ++i) {
+                    if (v[i] == '+') o += ' ';
+                    else if (v[i] == '%' && i + 2 < v.size()) { o += (char)strtol(v.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; }
+                    else o += v[i];
+                }
+                return o;
+            }
+            p = e + 1;
+        }
+        return {};
+    };
+    const std::string c = get("c");
+    const double v = atof(get("v").c_str());
+    const int id = atoi(get("id").c_str());
+    const bool on = v >= 0.5;
+    // 곡을 예약할 때 고른 보컬 분리 (s=0/1/2, 없으면 프로그램 설정). AI 파일이 없으면 빠른 분리로
+    int sepParam = -1;
+    { const std::string sv = get("s"); if (!sv.empty()) { sepParam = std::clamp(atoi(sv.c_str()), 0, 2); if (sepParam == 2 && !g.sepAiReady) sepParam = 1; } }
+    if (c == "play") act::togglePlay();
+    else if (c == "stop") act::stopSong();
+    else if (c == "next") act::nextSong();
+    else if (c == "prev") act::prevSong();
+    else if (c == "seek") { if (g.song.loaded) act::seek(std::clamp(v, 0.0, std::max(0.0, g.song.lenSec - 0.5))); }
+    else if (c == "seekrel") { if (g.song.loaded) act::seek(std::max(0.0, g.song.posSec + v)); }
+    else if (c == "jump") jumpInterlude();
+    else if (c == "bar") jumpBar(v > 0 ? 1 : -1);
+    else if (c == "key") act::setKeyTempo(std::clamp(get("abs").size() ? (int)v : g.song.mrKey + (int)v, -12, 12), g.song.tempo);
+    else if (c == "tempo") act::setKeyTempo(g.song.mrKey, std::clamp(get("abs").size() ? (float)v : std::round((g.song.tempo + (float)v) * 100) / 100, 0.5f, 1.5f));
+    else if (c == "vk") act::setKaraoke(on);
+    else if (c == "bypass") g.p.bypass = on;
+    else if (c == "mute") g.p.mute = on;
+    else if (c == "card") { int n = 0; const Card* C = cards(n); if (id >= 0 && id < n && C[id].on) C[id].on->store(on); }
+    else if (c == "p") { int n = 0; const Param* P = params(n); const std::string pid = get("id"); for (int i = 0; i < n; ++i) if (pid == P[i].id) pset(P[i], (float)v); }
+    else if (c == "preset") { if (id >= 0 && id < act::builtinPresetCount()) act::builtinPreset(id); }
+    else if (c == "upreset") { const std::string n = get("n"); for (auto& u : g.userPresets) if (u == n) { act::loadPreset(n); break; } }
+    else if (c == "add") {
+        std::string u = trim(get("u"));
+        const int sp = sepParam;
+        if (u.rfind("www.", 0) == 0 || u.rfind("youtu", 0) == 0 || u.rfind("m.youtube", 0) == 0 || u.rfind("music.youtube", 0) == 0) u = "https://" + u;
+        if (rmt::youtubeOnly(u)) act::addUrl(u, std::string(), sp, true);   // 재생목록이면 웹에서 곡을 고름 (PC 에 창을 띄우지 않음)
+        else g.notify(T("리모컨에서는 유튜브 주소만 예약할 수 있어요"), 3);
+    }
+    else if (c == "search") { const std::string q = trim(get("q")); if (!q.empty()) act::ytSearchRemote(q); }
+    else if (c == "ysclose") act::ytSearchRemoteClose();
+    else if (c == "plclose") act::playlistClose(true);
+    else if (c == "pladd") {   // m: 곡마다 1(고름)/0 — 같은 목록(gen)일 때만
+        auto& P = g.plRemote; const std::string m = get("m");
+        if (P.open && !P.busy && atoi(get("g").c_str()) == P.gen) {
+            for (size_t i = 0; i < P.items.size(); ++i) P.items[i].sel = i < m.size() && m[i] == '1' && P.items[i].avail;
+            P.sep = sepParam >= 0 ? sepParam : P.sep;
+            act::playlistAdd(true);
+        }
+    }
+    else if (c == "yplay") {   // 검색 결과를 예약하고, 받은 뒤 바로 틂
+        auto& Y = g.ytsRemote;
+        if (id >= 0 && id < (int)Y.hits.size()) {
+            if (!Y.hits[id].added) { act::addUrl("https://www.youtube.com/watch?v=" + Y.hits[id].id, Y.hits[id].title, sepParam); Y.hits[id].added = true; }
+            std::lock_guard<std::mutex> lk(g.qmx);
+            for (auto it = g.queue.rbegin(); it != g.queue.rend(); ++it) if (it->ytId == Y.hits[id].id || it->source.find(Y.hits[id].id) != std::string::npos) { gRemotePlayWhenReady = it->id; break; }
+        }
+    }
+    else if (c == "yadd") { auto& Y = g.ytsRemote; if (id >= 0 && id < (int)Y.hits.size() && !Y.hits[id].added) { act::addUrl("https://www.youtube.com/watch?v=" + Y.hits[id].id, Y.hits[id].title, sepParam); Y.hits[id].added = true; } }
+    else if (c == "qplay") act::playQueue(id);
+    else if (c == "qdel") act::removeQueue(id);
+    else if (c == "qup") act::moveQueue(id, -1);
+    else if (c == "qdown") act::moveQueue(id, +1);
+    else if (c == "qmv") act::setQueueMV(id, on);
+    else if (c == "qorig") act::setQueueOrig(id, on);
+    else if (c == "qretry") act::retrySep(id);
+    else if (c == "auto") g.autoNext = on;
+    else if (c == "sepmode") g.sepMode = std::clamp((int)v, 0, 2);
+    else if (c == "tj") act::setTjMode(on);
+    else if (c == "lyr") { if (g.tj.on) g.tj.lyricsOn = on; else g.kLyrics = on; }
+    else if (c == "ruby") g.lyrics.rubyOn = on;
+    else if (c == "furi") g.lyrics.furiOn = on;
+    else if (c == "live") { if (g.tj.liveScore != on) toggleTjLiveScore(); }
+    else if (c == "graph") g.pitchGraphOn = on;
+    else if (c == "kvideo") g.kVideo = on;
+    else if (c == "bg") { const int b = (int)v; for (int k = 0; k < kBgCount; ++k) if (kBgOrder[k] == b) { g.tj.bg = b; if (g.tj.on) jumpNotice(std::string(T("배경: ")) + bgName(b)); } }
+    else if (c == "big") g.tj.bigLyrics = std::clamp(std::round((float)v * 20.0f) / 20.0f, 1.0f, 1.5f);
+    else if (c == "lscale") g.lyrics.scale = std::clamp((float)v, 0.6f, 1.6f);
+    else if (c == "lyoff") act::lyricsOffset(std::clamp(v, -1.0, 1.0));
+    else if (c == "tap") act::lyricsTap();
+    else if (c == "confirm") { if (g.lyrics.guide.active) act::lyricsSyncConfirm(); }
+    else if (c == "style") { const int st = std::clamp((int)v, 0, 3); if (st != g.lyrics.style) { g.lyrics.style = st; g.lyrics.customColors = false; gJsAuto = false; } }
+    else if (c == "rec") act::toggleRecord();
+    else if (c == "theme") g.theme = std::clamp((int)v, 0, 2);
+    else if (c == "smode") g.scoreMode = std::clamp((int)v, 0, 2);
 }

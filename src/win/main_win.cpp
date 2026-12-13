@@ -54,6 +54,8 @@ void appLog(const std::string& msg);   // japanese_win.cpp
 #include "updater.h"
 #include "../katakana.h"
 #include "../vocal_sep.h"
+#include "remote_server.h"
+#include "../yt_link.h"
 #include "../version.h"
 #include "../i18n.h"
 
@@ -434,6 +436,34 @@ static void installSong(int queueId, std::string title, std::shared_ptr<SongAudi
     }
 }
 
+static std::wstring ffmpegPathNow();
+// 음원 읽기: Windows 기본 코덱(Media Foundation)으로 못 읽는 형식(webm·opus 등)은 FFmpeg 로 wav 로 바꿔서 다시 읽음
+static bool decodeAudioAny(const std::wstring& path, uint32_t sr, std::vector<float>& pcm, uint64_t& frames, std::string& err, std::atomic<bool>* cancel) {
+    if (decodeAudioFile(path, sr, pcm, frames, err, cancel)) return true;
+    if (cancel && cancel->load()) return false;
+    const std::string first = err;
+    const std::wstring ff = ffmpegPathNow();
+    if (ff.empty()) { appLog("음원 읽기 실패 (" + U(path) + "): " + first); return false; }
+    std::error_code ec;
+    const fs::path dir = plat::dataDir() / L"cache"; fs::create_directories(dir, ec);
+    const fs::path out = dir / (fs::path(path).stem().wstring() + L".decoded.wav");
+    if (!(fs::exists(out, ec) && fs::file_size(out, ec) > 1024 && fs::last_write_time(out, ec) >= fs::last_write_time(fs::path(path), ec))) {
+        std::wstring cmd = L"\"" + ff + L"\" -hide_banner -nostdin -loglevel error -y -i \"" + path + L"\" -vn -ac 2 -c:a pcm_s16le \"" + out.wstring() + L"\"";
+        STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
+            appLog("음원 읽기 실패 (" + U(path) + "): " + first + " · FFmpeg 를 실행하지 못함"); return false;
+        }
+        CloseHandle(pi.hThread);
+        while (WaitForSingleObject(pi.hProcess, 100) == WAIT_TIMEOUT) if (cancel && cancel->load()) { TerminateProcess(pi.hProcess, 1); break; }
+        DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess);
+        if (cancel && cancel->load()) { fs::remove(out, ec); return false; }
+        if (code != 0) { fs::remove(out, ec); err = first; appLog("음원 읽기 실패 (" + U(path) + "): " + first + " · FFmpeg 변환도 실패"); return false; }
+    }
+    std::string e2;
+    if (decodeAudioFile(out.wstring(), sr, pcm, frames, e2, cancel)) { appLog("음원을 FFmpeg 로 바꿔 읽음: " + U(path)); return true; }
+    err = first; appLog("음원 읽기 실패 (" + U(path) + "): " + first + " / " + e2);
+    return false;
+}
 static void loadSong(const QueueItem& it, double startSec = 0) {
     if (!gDevOpen) { g.notify(T("오디오 장치를 먼저 열어 주세요 (설정)")); return; }
     gLoaderCancel = true;
@@ -453,7 +483,7 @@ static void loadSong(const QueueItem& it, double startSec = 0) {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         auto src = std::make_shared<SongAudio>(); src->sr = sr;
         std::string err;
-        const bool ok = decodeAudioFile(audio, sr, src->pcm, src->frames, err, &gLoaderCancel);
+        const bool ok = decodeAudioAny(audio, sr, src->pcm, src->frames, err, &gLoaderCancel);
         CoUninitialize();
         if (gLoaderCancel) return;
         if (!ok) { postUi([=] { g.song.loading = false; g.notify(T("재생할 수 없음: ") + err, 5); }); return; }
@@ -481,12 +511,17 @@ void act::playQueue(int id) {
     loadSong(it);
 }
 static int gNextId = 1000;
-void act::addUrl(const std::string& url0, const std::string& title) {
+void act::addUrl(const std::string& url0, const std::string& title, int sep, bool fromRemote) {
     std::string url = url0;
     while (!url.empty() && isspace((unsigned char)url.back())) url.pop_back();
     while (!url.empty() && isspace((unsigned char)url.front())) url.erase(url.begin());
     if (!ytValidUrl(url)) { g.notify(T("http로 시작하는 유튜브 링크를 붙여 넣어 주세요")); return; }
-    QueueItem it; it.id = ++gNextId; it.isUrl = true; it.source = url; it.title = title.empty() ? url : title; it.st = QueueItem::Waiting;
+    // 유튜브 링크 정리: 공유 링크의 ?si= · &t= · &list= 같은 덧붙은 값을 버리고 영상 ID 만 남김 (yt-dlp 가 재생목록 전체를 보거나 엉뚱한 곡을 받지 않게)
+    const ytlink::Link L = ytlink::parse(url);
+    if (L.playlistOnly()) { act::playlistOpen(L.listId, fromRemote, sep); return; }   // 재생목록: 곡을 골라 예약
+    if (L.youtube && !L.videoId.empty()) url = ytlink::videoUrl(L.videoId);
+    else if (L.youtube) { g.notify(T("유튜브 링크에서 영상을 찾지 못했어요")); return; }
+    QueueItem it; it.id = ++gNextId; it.isUrl = true; it.source = url; it.title = title.empty() ? url : title; it.st = QueueItem::Waiting; it.sepWant = sep;
     { std::lock_guard<std::mutex> lk(g.qmx); g.queue.push_back(it); }
     if (g.ytdlpFound || g.toolsBusy) g.notify(g.ytdlpFound ? T("예약됨 · 받는 중") : T("예약됨 · 유튜브 도구를 받는 중이에요"), 5);
     else {   // 처음 유튜브를 쓸 때 도구(yt-dlp · Deno)를 공식 GitHub 릴리스에서 받아 둠 → 끝나면 이어서 받음
@@ -839,6 +874,7 @@ static std::mutex gToolsMx;
 
 static fs::path toolsDir() { return plat::dataDir() / L"tools"; }
 YtTools currentTools() { std::lock_guard<std::mutex> lk(gToolsMx); return gTools; }
+static std::wstring ffmpegPathNow() { std::lock_guard<std::mutex> lk(gToolsMx); return gTools.ffmpeg; }
 static void refreshSepTools() {
     const std::wstring t = toolsDir().wstring();
     std::error_code ec;
@@ -916,19 +952,22 @@ static void downloadLoop() {
                                    [&](const std::string& stage, float p) { update([&](QueueItem& q) { q.stage = stage; q.progress = p; }); },
                                    r, err, &gDlCancelJob, g.tj.bg == 10 || g.kVideo || job.mv);
         gDlJobId = -1;
+        if (!ok && !gDlCancelJob) appLog("유튜브 받기 실패 (" + job.source + "): " + err);
         if (gDlQuit) break;
         if (gDlCancelJob.exchange(false)) continue;   // 목록에서 지운 항목
+        int sm = g.sepMode;
         update([&](QueueItem& q) {
             if (ok) {
+                if (q.sepWant >= 0) sm = std::clamp(q.sepWant, 0, 2);
                 q.st = QueueItem::Ready; q.title = r.title; q.audioPath = r.audioPath; q.progress = 1;
                 if (!r.videoPath.empty()) q.videoPath = r.videoPath;
                 q.ytId = r.id; q.metaArtist = r.artist; q.metaTrack = r.track; q.uploader = r.uploader;
-                if (g.sepMode > 0) { q.sepKind = g.sepMode; q.sepState = QueueItem::SepWaiting; q.sepProgress = 0; q.sepPath.clear(); q.useOrig = false; }
+                if (sm > 0) { q.sepKind = sm; q.sepState = QueueItem::SepWaiting; q.sepProgress = 0; q.sepPath.clear(); q.useOrig = false; }
             }
             else { q.st = QueueItem::Failed; q.err = err.size() > 80 ? err.substr(0, 80) : err; }
         });
         if (ok) {
-            const int id = job.id; const bool sepNext = g.sepMode > 0;
+            const int id = job.id; const bool sepNext = sm > 0;
             // 보컬 분리를 할 곡은 분리를 마친 뒤에 자동으로 틂 (sepLoop)
             postUi([id, sepNext] { saveSettings(); if (!sepNext && !g.song.loaded && !g.song.loading) act::playQueue(id); });
         }
@@ -978,7 +1017,7 @@ static void sepLoop() {
         std::vector<float> pcm; uint64_t frames = 0;
         if (ok && !gSepCancelJob) {
             update([](QueueItem& q) { q.sepStage = T("음원 읽는 중"); });
-            ok = decodeAudioFile(W(job.audioPath), 44100, pcm, frames, err, &gSepCancelJob);
+            ok = decodeAudioAny(W(job.audioPath), 44100, pcm, frames, err, &gSepCancelJob);
         }
         auto prog = [&](float p) { update([&](QueueItem& q) { q.sepProgress = p; q.sepStage = job.sepKind == 2 ? T("AI 보컬 분리") : T("보컬 분리 중"); }); };
         if (ok && !gSepCancelJob && job.sepKind == 1) {
@@ -1045,6 +1084,130 @@ void act::retrySep(int id) {
 }
 
 static std::thread gInstaller;
+// ---------------------------------------------------------------- 리모컨 서버
+static std::map<std::string, int> parseRoles(const std::string& s);
+// 공용 네트워크 쪽 어댑터는 빼고 받음 (네트워크 종류를 모르면 모두)
+static std::vector<std::string> gRemoteAllowed; static bool gRemoteNetKnown = false;
+static void refreshRemoteNets() {
+    bool known = false, anyPublic = false;
+    gRemoteAllowed = remote::privateAddresses(known, anyPublic);
+    gRemoteNetKnown = known;
+    remote::setAllowedLocal(gRemoteAllowed, !known);
+    g.remoteNetPublic = known && anyPublic;
+}
+static void refreshRemoteUrls() {
+    g.remoteUrls.clear();
+    if (!remote::running()) return;
+    refreshRemoteNets();
+    for (auto& ip : remote::lanAddresses()) {
+        if (gRemoteNetKnown && std::find(gRemoteAllowed.begin(), gRemoteAllowed.end(), ip) == gRemoteAllowed.end()) continue;
+        g.remoteUrls.push_back("http://" + ip + ":" + std::to_string(remote::port()) + "/?k=" + g.remoteKey);
+    }
+}
+static double gRemoteBusyAt = 0;   // 마지막으로 기기가 붙어 있던 때 (자동으로 끄기)
+void act::remoteIdleChanged() { gRemoteBusyAt = act::now(); saveSettings(); }
+void act::remoteEnable(bool on) {
+    g.remoteOn = on; g.remoteErr.clear();
+    if (on) {
+        if (g.remoteKey.size() < 6) g.remoteKey = remote::newKey();
+        { static bool rolesLoaded = false; if (!rolesLoaded) { rolesLoaded = true; remote::setRoles(parseRoles(g.remoteRoles)); } }
+        remote::setAudioProvider([](int qid, std::string& path, std::string& mime) {   // 이 기기에서 듣기: 지금 틀고 있는 곡만
+            if (qid <= 0 || qid != g.song.queueId) return false;
+            { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == qid && q.st == QueueItem::Ready) path = q.playPath(); }
+            if (path.empty()) return false;
+            std::wstring ext = fs::path(W(path)).extension().wstring(); for (auto& c : ext) c = towlower(c);
+            static const std::pair<const wchar_t*, const char*> kMime[] = {
+                {L".m4a", "audio/mp4"}, {L".mp4", "audio/mp4"}, {L".m4v", "audio/mp4"}, {L".aac", "audio/aac"}, {L".mp3", "audio/mpeg"}, {L".wav", "audio/wav"},
+                {L".flac", "audio/flac"}, {L".ogg", "audio/ogg"}, {L".opus", "audio/ogg"}, {L".webm", "audio/webm"}, {L".mkv", "video/x-matroska"}, {L".mov", "video/quicktime"}};
+            for (auto& [e, m] : kMime) if (ext == e) { mime = m; return true; }
+            return false;   // wma · avi 등 브라우저가 못 트는 형식
+        });
+        remote::setArtProvider([](int qid, std::string& bytes, std::string& mime) {   // 사용자가 고른 앨범 커버
+            std::string path;
+            { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.id == qid) path = q.userThumb; }
+            if (path.empty()) return false;
+            std::error_code ec; const fs::path p(W(path));
+            const auto sz = fs::file_size(p, ec);
+            if (ec || sz == 0 || sz > 16u * 1024 * 1024) return false;
+            FILE* f = _wfopen(p.c_str(), L"rb"); if (!f) return false;
+            bytes.resize((size_t)sz); const size_t n = fread(&bytes[0], 1, bytes.size(), f); fclose(f);
+            if (n != bytes.size()) return false;
+            const unsigned char* b = (const unsigned char*)bytes.data();
+            if (n > 3 && b[0] == 0xFF && b[1] == 0xD8) mime = "image/jpeg";
+            else if (n > 8 && b[0] == 0x89 && b[1] == 'P') mime = "image/png";
+            else if (n > 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WEBP", 4)) mime = "image/webp";
+            else if (n > 6 && !memcmp(b, "GIF8", 4)) mime = "image/gif";
+            else if (n > 2 && b[0] == 'B' && b[1] == 'M') mime = "image/bmp";
+            else return false;
+            return true;
+        });
+        std::string err;
+        refreshRemoteNets();   // 공용 네트워크 쪽은 처음부터 막음
+        if (!remote::start(7878, g.remoteKey, err)) { g.remoteOn = false; g.remoteErr = T("리모컨 서버를 열지 못했어요 (포트 7878~7887을 다른 프로그램이 쓰는 중)"); appLog("리모컨: 시작 실패 " + err); }
+        else { appLog("리모컨: 포트 " + std::to_string(remote::port()) + " 에서 기다림"); gRemoteBusyAt = act::now(); }
+    } else remote::stop();
+    refreshRemoteUrls();
+    saveSettings();
+}
+void act::remoteNewKey() {
+    g.remoteKey = remote::newKey();
+    if (remote::running()) { remote::stop(); std::string err; remote::start(7878, g.remoteKey, err); }   // 이미 연결된 기기는 끊고 새 코드로
+    refreshRemoteUrls();
+    saveSettings();
+    g.notify(T("접속 코드를 새로 만들었어요 · 연결돼 있던 기기는 새 QR 코드로 다시 접속해 주세요"), 4);
+}
+static std::map<std::string, int> parseRoles(const std::string& s) {
+    std::map<std::string, int> m; size_t p = 0;
+    while (p < s.size()) {
+        size_t e = s.find(',', p); if (e == std::string::npos) e = s.size();
+        const std::string it = s.substr(p, e - p); const size_t c = it.rfind('=');
+        if (c != std::string::npos && c > 0) m[it.substr(0, c)] = atoi(it.c_str() + c + 1);
+        p = e + 1;
+    }
+    return m;
+}
+void act::remoteSetRole(int id, int role) {
+    remote::setRole(id, role);
+    std::string s;
+    for (auto& [k, v] : remote::roles()) {   // 기기 번호(d:…)만 저장 (주소+브라우저 열쇠는 쉼표·= 가 섞일 수 있어 이번 실행 동안만)
+        if (k.rfind("d:", 0) != 0) continue;
+        if (!s.empty()) s += ',';
+        s += k + "=" + std::to_string(v);
+    }
+    g.remoteRoles = s;
+    for (auto& d : g.remoteDevices) if (d.id == id) d.role = role;
+    saveSettings();
+}
+void act::remoteBlock(int id) {
+    remote::block(id);
+    g.notify(T("이 기기의 연결을 끊고 막았어요 · 접속 코드를 새로 만들면 다시 접속할 수 있어요"), 4);
+}
+// 매 프레임: 받은 명령 실행, 상태 보내기 (연결된 브라우저가 있을 때만 만듦)
+static void remoteTick() {
+    if (!remote::running()) { g.remoteClients = 0; g.remoteDevices.clear(); return; }
+    for (auto& c : remote::takeCommands()) guiRemoteExec(c);
+    static double lastState = 0, lastUrls = 0, lastDev = 0;
+    const double t = act::now();
+    if (t - lastDev > 0.5) {   // 접속한 기기 목록 (리모컨 페이지)
+        lastDev = t;
+        g.remoteDevices.clear();
+        for (auto& c : remote::clients()) {
+            App::RemoteDevice d; d.id = c.id; d.ip = c.ip; d.userAgent = c.userAgent; d.transport = c.transport; d.hello = c.hello;
+            d.since = c.since; d.last = c.last; d.rttMs = c.rttMs; d.commands = c.commands; d.role = c.role;
+            g.remoteDevices.push_back(d);
+        }
+        g.remoteClients = (int)g.remoteDevices.size();
+    }
+    if (remote::wanted() && t - lastState >= 0.1) { std::string s, f; guiRemoteState(s, f); remote::publish(s, f); lastState = t; }
+    if (t - lastUrls > 5) { refreshRemoteUrls(); lastUrls = t; }   // 와이파이를 바꿔도 주소를 새로 (공용 네트워크도 다시 확인)
+    for (auto& nd : remote::takeNewDevices())   // 처음 보는 기기가 붙으면 알림
+        g.notify(trf("새 기기가 리모컨에 접속했어요 · %s (%s) · 처음엔 게스트예요", guiDeviceName(nd.userAgent).c_str(), nd.ip.c_str()), 6);
+    if (g.remoteClients > 0) gRemoteBusyAt = t;
+    else if (g.remoteIdleMin > 0 && gRemoteBusyAt > 0 && t - gRemoteBusyAt > g.remoteIdleMin * 60.0) {   // 아무도 안 쓰면 자동으로 끔
+        act::remoteEnable(false);
+        g.notify(trf("%d분 동안 접속한 기기가 없어 리모컨을 껐어요", g.remoteIdleMin), 6);
+    }
+}
 void act::installSepAi() {
     if (g.sepBusy || gSepInstalling) return;
     g.sepBusy = true; g.sepMsg = T("준비 중…");
@@ -1065,7 +1228,8 @@ void act::installSepAi() {
         });
     }).detach();
 }
-static std::string gPendingSearch;   // 도구를 받는 동안 기다리는 유튜브 검색어
+static std::string gPendingPlaylist, gPendingRemotePlaylist;   // 도구를 받는 동안 기다리는 재생목록
+static std::string gPendingSearch, gPendingRemoteSearch;   // 도구를 받는 동안 기다리는 유튜브 검색어 (프로그램 · 리모컨)
 void act::installTools() {
     if (g.toolsBusy) return;
     g.toolsBusy = true; g.toolsMsg = T("준비 중…");
@@ -1082,6 +1246,11 @@ void act::installTools() {
             if (ok) { std::lock_guard<std::mutex> lk(g.qmx); for (auto& q : g.queue) if (q.st == QueueItem::Failed && q.isUrl) { q.st = QueueItem::Waiting; q.err.clear(); } }
             const std::string q = gPendingSearch; gPendingSearch.clear();
             if (!q.empty() && g.yts.open) { if (ok) act::ytSearch(q); else { g.yts.busy = false; g.yts.msg = err; } }
+            const std::string pq = gPendingPlaylist, prq = gPendingRemotePlaylist; gPendingPlaylist.clear(); gPendingRemotePlaylist.clear();
+            if (!pq.empty() && g.pl.open) { if (ok) act::playlistOpen(pq, false, g.pl.sep); else { g.pl.busy = false; g.pl.msg = err; } }
+            if (!prq.empty() && g.plRemote.open) { if (ok) act::playlistOpen(prq, true, g.plRemote.sep); else { g.plRemote.busy = false; g.plRemote.msg = err; } }
+            const std::string rq = gPendingRemoteSearch; gPendingRemoteSearch.clear();
+            if (!rq.empty() && g.ytsRemote.open) { if (ok) act::ytSearchRemote(rq); else { g.ytsRemote.busy = false; g.ytsRemote.msg = err; } }
         });
     });
 }
@@ -1591,6 +1760,72 @@ void act::ytSearch(const std::string& q0) {
         });
     }).detach();
 }
+void act::ytSearchRemote(const std::string& q0) {   // 리모컨 검색: 결과만 웹으로 (썸네일은 웹이 유튜브에서 직접)
+    std::string q = q0;
+    while (!q.empty() && isspace((unsigned char)q.back())) q.pop_back();
+    while (!q.empty() && isspace((unsigned char)q.front())) q.erase(q.begin());
+    auto& S = g.ytsRemote;
+    S.open = true; S.query = q; S.hits.clear();
+    const int gen = ++S.gen;
+    if (q.empty()) { S.busy = false; S.msg = T("검색할 제목이나 가수를 입력하세요"); return; }
+    const YtTools tools = currentTools();
+    if (tools.ytdlp.empty()) {
+        gPendingRemoteSearch = q; S.busy = true;
+        S.msg = T("유튜브 도구를 처음 한 번 받는 중이에요 (1~2분) · 끝나면 바로 검색해요");
+        act::installTools();
+        return;
+    }
+    S.busy = true; S.msg = T("유튜브에서 찾는 중…");
+    std::thread([tools, q, gen] {
+        std::vector<YtHit> hits; std::string err;
+        const bool ok = ytSearch(tools, q, 15, hits, err, &gDlQuit);
+        postUi([ok, hits, err, gen] {
+            auto& S = g.ytsRemote;
+            if (S.gen != gen) return;
+            S.busy = false;
+            for (auto& h : hits) { App::YtSearchUI::Hit x; x.id = h.id; x.title = h.title; x.channel = h.channel; x.dur = h.dur; x.views = h.views; S.hits.push_back(x); }
+            S.msg = !ok ? T("검색하지 못했어요: ") + err : hits.empty() ? T("검색 결과가 없어요") : std::string();
+        });
+    }).detach();
+}
+// ---- 재생목록: 곡 목록을 불러와 골라서 예약
+void act::playlistOpen(const std::string& listId, bool remote, int sep) {
+    auto& P = remote ? g.plRemote : g.pl;
+    P.open = true; P.listId = listId; P.title.clear(); P.items.clear(); P.sep = sep;
+    const int gen = ++P.gen;
+    const YtTools tools = currentTools();
+    if (tools.ytdlp.empty()) {   // 처음 쓸 때: 도구를 받고 나서 이어서
+        (remote ? gPendingRemotePlaylist : gPendingPlaylist) = listId; P.busy = true;
+        P.msg = T("유튜브 도구를 처음 한 번 받는 중이에요 (1~2분) · 끝나면 바로 불러와요");
+        act::installTools();
+        return;
+    }
+    P.busy = true; P.msg = T("재생목록을 불러오는 중…");
+    std::thread([tools, listId, gen, remote] {
+        std::string title, err; std::vector<YtListItem> items;
+        const bool ok = ytPlaylist(tools, listId, 500, title, items, err, &gDlQuit);
+        if (!ok) appLog("재생목록 불러오기 실패 (" + listId + "): " + err);
+        postUi([ok, title, items, err, gen, remote] {
+            auto& P = remote ? g.plRemote : g.pl;
+            if (P.gen != gen) return;
+            P.busy = false; P.title = title;
+            for (auto& x : items) { App::PlaylistUI::Item it; it.id = x.id; it.title = x.title; it.channel = x.channel; it.dur = x.dur; it.avail = x.avail; it.sel = x.avail; P.items.push_back(it); }
+            P.msg = !ok ? T("재생목록을 불러오지 못했어요: ") + err : std::string();
+        });
+    }).detach();
+}
+int act::playlistAdd(bool remote) {
+    auto& P = remote ? g.plRemote : g.pl;
+    std::vector<std::pair<std::string, std::string>> pick;
+    for (auto& it : P.items) if (it.sel && it.avail) pick.push_back({it.id, it.title});
+    const int sep = P.sep;
+    act::playlistClose(remote);
+    for (auto& [id, title] : pick) act::addUrl(ytlink::videoUrl(id), title, sep);
+    if (!pick.empty()) g.notify(trf("재생목록에서 %d곡을 예약했어요 · 차례로 받아요", (int)pick.size()), 4);
+    return (int)pick.size();
+}
+void act::playlistClose(bool remote) { auto& P = remote ? g.plRemote : g.pl; P.open = false; P.busy = false; ++P.gen; P.items.clear(); P.msg.clear(); }
+void act::ytSearchRemoteClose() { auto& S = g.ytsRemote; S.open = false; S.busy = false; ++S.gen; S.hits.clear(); }
 void act::ytSearchClose() {
     g.yts.open = false; g.yts.busy = false;
     gYtsGen = ++g.yts.gen;
@@ -1812,6 +2047,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     refreshTools();
     gDl = std::thread(downloadLoop);
     gSep = std::thread(sepLoop);
+    if (g.remoteOn) act::remoteEnable(true);
     refreshSepTools();
 
     // 창
@@ -1865,6 +2101,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
         if (std::fabs(sc - curScale) > 0.01f) { curScale = sc; guiSetup(gf, curScale); }
         updateFrame();
         updateBgVideo();
+        remoteTick();
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
         guiDraw();
         {   // 글 입력 칸이 아닐 때는 IME를 떼어 한글 모드에서도 단축키(J·S·K 등)가 영문 키로 들어오게
@@ -1883,6 +2120,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
 
     // 종료
     saveSettings();
+    remote::stop();
     gDlQuit = true; gDlCancelJob = true;
     gLoaderCancel = true;
     if (gLoader.joinable()) gLoader.join();

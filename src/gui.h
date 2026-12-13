@@ -9,6 +9,9 @@ void guiSetup(const GuiFonts& fonts, float dpiScale);
 // 창이 화면 배율에 비해 작으면 배율을 줄여 UI 가 겹치지 않게 (want: 윈도우 배율 × 화면 크기 설정, w·h: 창 안쪽 픽셀)
 float guiFitScale(float want, float w, float h);
 void guiDraw();
+void guiRemoteState(std::string& slow, std::string& fast);   // 리모컨: 느린 상태(목록·설정) · 빠른 상태(재생 위치·가사) JSON
+std::string guiDeviceName(const std::string& userAgent);         // 브라우저 정보 → "iPhone · Safari 18" 같은 이름
+void guiRemoteExec(const std::string& cmd);                   // 리모컨 명령 (c=play&id=3 꼴) 실행 — UI 스레드에서
 void guiSplashTest(float elapsed);   // 시작 화면: elapsed 초가 지난 것처럼 (음수면 끔, 미리보기용)
 void guiSetPage(int page);
 void guiHelpTest(int jump, const char* query);   // 미리보기용
